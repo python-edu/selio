@@ -1,0 +1,28 @@
+# Architecture
+
+## Design
+
+Shared Rust core with separate platform adapters and UI frontends. Keep domain logic independent of GUI, operating system and password backend.
+
+```text
+UI / CLI
+    -> application controller
+        -> search / configuration / integration engine
+        -> password provider / file provider
+            -> platform adapters / external tools
+```
+
+## Boundaries
+
+- Search: pure functions, ranking and sorting, no I/O.
+- Configuration: typed schema, defaults, validation, comment-preserving edits.
+- Integrations: explicit executable and argument arrays; cancellation and error handling.
+- Password provider: list identifiers, copy/read, capability-gated mutations and synchronization. Desktop Pass/Gopass adapters; Android backend to be selected after a compatibility and security spike.
+- Files: platform-aware access, bounded traversal and cancellation.
+- UI: shared interaction semantics, desktop keyboard/mouse and mobile touch.
+
+Do not assume desktop CLI tools are available on Android. Evaluate GUI and Android OpenPGP/Git options before selecting dependencies. Android must enforce read-only access on the server as well as in the UI. Do not implement cryptography ourselves.
+
+## Initial milestone
+
+Implement and test search core first. Then implement read-only Pass listing and copying against a disposable store, followed by desktop UI. No automatic synchronization or mutation of the real store during initial tests.
