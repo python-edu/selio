@@ -1,10 +1,4 @@
-#[cfg(feature = "gui-eframe")]
 mod gui;
-#[cfg(all(feature = "gui-soft", not(feature = "gui-eframe")))]
-#[path = "gui_soft.rs"]
-mod gui;
-#[cfg(not(any(feature = "gui-eframe", feature = "gui-soft")))]
-compile_error!("Select a GUI feature");
 
 use std::{env, io};
 
@@ -19,7 +13,7 @@ fn run() -> io::Result<()> {
         [mode, action, query] if mode == "pass" && action == "search" => {
             let mut matches: Vec<_> = selio::pass::entries(&selio::pass::store_path()?)?
                 .into_iter().filter_map(|entry| selio::match_rank(query, &entry, false).map(|rank| (rank, entry))).collect();
-            matches.sort();
+            matches.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| selio::natural_cmp(&a.1, &b.1)));
             for (_, entry) in matches { println!("{entry}"); }
         }
         [mode, action, entry] if mode == "pass" && action == "copy" => {

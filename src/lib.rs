@@ -59,9 +59,46 @@ pub fn match_ranges(query: &str, candidate: &str, case_sensitive: bool) -> Vec<s
     merged
 }
 
+/// Compare ASCII digit runs numerically without integer conversion or overflow.
+/// Leading zeros are ignored for numeric comparison; original text breaks ties.
+pub fn natural_cmp(a: &str, b: &str) -> std::cmp::Ordering {
+    use std::cmp::Ordering;
+    let (mut x, mut y) = (a.as_bytes(), b.as_bytes());
+    while !x.is_empty() && !y.is_empty() {
+        let order = if x[0].is_ascii_digit() && y[0].is_ascii_digit() {
+            let nx = x.iter().take_while(|c| c.is_ascii_digit()).count();
+            let ny = y.iter().take_while(|c| c.is_ascii_digit()).count();
+            let dx = &x[..nx];
+            let dy = &y[..ny];
+            let dx = &dx[dx.iter().take_while(|&&c| c == b'0').count()..];
+            let dy = &dy[dy.iter().take_while(|&&c| c == b'0').count()..];
+            x = &x[nx..];
+            y = &y[ny..];
+            dx.len().cmp(&dy.len()).then_with(|| dx.cmp(dy))
+        } else {
+            let order = x[0].cmp(&y[0]);
+            x = &x[1..];
+            y = &y[1..];
+            order
+        };
+        if order != Ordering::Equal { return order; }
+    }
+    x.len().cmp(&y.len()).then_with(|| a.cmp(b))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn natural_sort() {
+        let mut rows = ["shop10/user", "shop2/user", "shop01/user", "shop1/user", "shop0/user"];
+        rows.sort_by(|a, b| natural_cmp(a, b));
+        assert_eq!(rows, ["shop0/user", "shop01/user", "shop1/user", "shop2/user", "shop10/user"]);
+        assert!(natural_cmp("x999999999999999999999", "x1000000000000000000000").is_lt());
+        assert!(natural_cmp("ż2", "ż10").is_lt());
+        assert!(natural_cmp("a01/z", "a1/a").is_gt());
+    }
 
     #[test]
     fn multiple_terms() {

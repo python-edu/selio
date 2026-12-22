@@ -29,7 +29,7 @@ pub fn entries(root: &Path) -> io::Result<Vec<String>> {
     }
     let mut out = Vec::new();
     walk(root, "", &mut out)?;
-    out.sort();
+    out.sort_by(|a, b| crate::natural_cmp(a, b));
     Ok(out)
 }
 
