@@ -1,8 +1,12 @@
+mod gui;
+
 use std::{env, io};
 
 fn run() -> io::Result<()> {
     let args: Vec<String> = env::args().skip(1).collect();
     match args.as_slice() {
+        [] => gui::open(false)?,
+        [mode] if mode == "pass" => gui::open(true)?,
         [mode, action] if mode == "pass" && action == "list" => {
             for entry in selio::pass::entries(&selio::pass::store_path()?)? { println!("{entry}"); }
         }
@@ -15,7 +19,7 @@ fn run() -> io::Result<()> {
         [mode, action, entry] if mode == "pass" && action == "copy" => {
             selio::pass::copy(&selio::pass::store_path()?, entry)?;
         }
-        _ => eprintln!("Usage: selio pass list | selio pass search QUERY | selio pass copy ENTRY"),
+        _ => eprintln!("Usage: selio | selio pass | selio pass list | selio pass search QUERY | selio pass copy ENTRY"),
     }
     Ok(())
 }

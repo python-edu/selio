@@ -26,3 +26,7 @@ Do not assume desktop CLI tools are available on Android. Evaluate GUI and Andro
 ## Initial milestone
 
 Implement and test search core first. Then implement read-only Pass listing and copying against a disposable store, followed by desktop UI. No automatic synchronization or mutation of the real store during initial tests.
+
+## Desktop GUI prototype
+
+The eframe adapter lives in `src/gui.rs` and uses the existing search and Pass interfaces. It holds entry identifiers only, never decrypted values. The dependency choice is provisional; Android requires separate lifecycle, storage and cryptography integration. Pass copying currently runs synchronously; move it off the UI thread if GPG prompting blocks interaction. The prototype uses an OpenGL renderer, so software rendering and GPU independence must be validated before release.

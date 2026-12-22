@@ -9,3 +9,5 @@
 
 - Add read-only Pass CLI and filesystem listing test.
 - Keep development local without hosted CI requirements.
+
+- Add experimental desktop password picker and main menu; retain CLI commands.

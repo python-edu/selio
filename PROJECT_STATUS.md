@@ -22,3 +22,5 @@ Open decisions: final name availability, GUI stack, Android crypto/Git backend, 
 
 Bootstrap: both tests passed on the user's Linux machine. Repository remains local; no GitHub required.
 Read-only Pass CLI implemented for listing, searching and delegating clipboard copying. New code not compiled in preparation environment. Natural sorting and GUI remain pending.
+
+Pass CLI: all three tests and release build passed on the user's Linux machine; listing, search and copying verified manually. Desktop GUI prototype added; build and interaction tests pending. File search, configuration, Android and Windows adapters remain pending. GUI dependency choice is provisional until platform and resource tests.
