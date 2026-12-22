@@ -37,7 +37,7 @@ Volume, Wi-Fi, Bluetooth, clipboard history and window switching are deferred.
 
 ## Search
 
-Exact match, prefix, substring, with inside-word matches ranked lower. Natural numeric sorting; deterministic ties. Configurable case sensitivity and optional fuzzy matching. Responsive, cancellable file search in configured roots, with exclusions. Never follow directory symlink cycles.
+Whitespace-separated terms use AND matching across the full candidate path, in any order. Rank by the weakest matching term: exact match, prefix, word-boundary substring, inside-word substring. Highlight all matching fragments. Natural numeric sorting; deterministic ties. Configurable case sensitivity and optional fuzzy matching. Responsive, cancellable file search in configured roots, with exclusions. Never follow directory symlink cycles.
 
 ## Configuration
 

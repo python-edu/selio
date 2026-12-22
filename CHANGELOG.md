@@ -11,3 +11,5 @@
 - Keep development local without hosted CI requirements.
 
 - Add experimental desktop password picker and main menu; retain CLI commands.
+
+- Add optional software-rendered GUI experiment without changing the default GUI.

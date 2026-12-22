@@ -1,4 +1,10 @@
+#[cfg(feature = "gui-eframe")]
 mod gui;
+#[cfg(all(feature = "gui-soft", not(feature = "gui-eframe")))]
+#[path = "gui_soft.rs"]
+mod gui;
+#[cfg(not(any(feature = "gui-eframe", feature = "gui-soft")))]
+compile_error!("Select a GUI feature");
 
 use std::{env, io};
 

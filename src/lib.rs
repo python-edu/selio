@@ -3,6 +3,12 @@
 pub mod pass;
 /// Lower ranks are better. Empty queries match every candidate.
 pub fn match_rank(query: &str, candidate: &str, case_sensitive: bool) -> Option<u8> {
+    query.split_whitespace().try_fold(0, |rank, term| {
+        single_rank(term, candidate, case_sensitive).map(|next| rank.max(next))
+    })
+}
+
+fn single_rank(query: &str, candidate: &str, case_sensitive: bool) -> Option<u8> {
     let (query, candidate) = if case_sensitive {
         (query.to_owned(), candidate.to_owned())
     } else {
@@ -15,7 +21,7 @@ pub fn match_rank(query: &str, candidate: &str, case_sensitive: bool) -> Option<
         return Some(1);
     }
     let mut found = false;
-    for (index, _) in candidate.match_indices(&query) {
+    for (index, _) in candidate.char_indices().filter(|(index, _)| candidate[*index..].starts_with(&query)) {
         found = true;
         if candidate[..index].chars().next_back().is_some_and(|c| !c.is_alphanumeric()) {
             return Some(2);
@@ -24,9 +30,57 @@ pub fn match_rank(query: &str, candidate: &str, case_sensitive: bool) -> Option<
     found.then_some(3)
 }
 
+/// Original UTF-8 byte ranges of all matching fragments, merged when overlapping.
+pub fn match_ranges(query: &str, candidate: &str, case_sensitive: bool) -> Vec<std::ops::Range<usize>> {
+    let mut folded = String::new();
+    let mut positions = Vec::new();
+    for (start, ch) in candidate.char_indices() {
+        let part = if case_sensitive { ch.to_string() } else { ch.to_lowercase().collect() };
+        positions.extend(std::iter::repeat((start, start + ch.len_utf8())).take(part.len()));
+        folded.push_str(&part);
+    }
+    let mut ranges = Vec::new();
+    for term in query.split_whitespace() {
+        let term = if case_sensitive { term.to_owned() } else { term.to_lowercase() };
+        for (start, _) in folded.char_indices() {
+            if folded[start..].starts_with(&term) {
+                ranges.push(positions[start].0..positions[start + term.len() - 1].1);
+            }
+        }
+    }
+    ranges.sort_by_key(|r| (r.start, r.end));
+    let mut merged: Vec<std::ops::Range<usize>> = Vec::new();
+    for range in ranges {
+        if let Some(last) = merged.last_mut() {
+            if range.start <= last.end { last.end = last.end.max(range.end); continue; }
+        }
+        merged.push(range);
+    }
+    merged
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn multiple_terms() {
+        let entry = "private/sklep_abc/user";
+        assert_eq!(match_rank("user abc", entry, false), Some(2));
+        assert_eq!(match_rank("ABC user private", entry, false), Some(2));
+        assert_eq!(match_rank("user github", entry, false), None);
+        assert_eq!(match_rank("  user   abc ", entry, false), Some(2));
+        assert_eq!(match_rank("   ", entry, false), Some(0));
+        assert_eq!(match_rank("USER abc", entry, true), None);
+    }
+
+    #[test]
+    fn highlights() {
+        assert_eq!(match_ranges("user abc", "private/sklep_abc/user", false), vec![14..17, 18..22]);
+        assert_eq!(match_ranges("żółć", "x/ŻÓŁĆ", false), vec![2..10]);
+        assert_eq!(match_ranges("ana", "banana", false), vec![1..6]);
+        assert_eq!(match_ranges("i", "İ", false), vec![0..2]);
+    }
 
     #[test]
     fn ranking() {

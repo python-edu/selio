@@ -82,8 +82,15 @@ impl eframe::App for Picker {
             egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
                 for (index, (_, entry)) in matches.iter().enumerate() {
                     let selected = index == self.selected;
-                    let text = if selected { egui::RichText::new(entry.as_str()).color(egui::Color32::from_rgb(240, 200, 110)) }
-                        else { egui::RichText::new(entry.as_str()) };
+                    let mut text = egui::text::LayoutJob::default();
+                    let normal = ui.visuals().text_color();
+                    let mut start = 0;
+                    for range in selio::match_ranges(&self.query, entry, false) {
+                        text.append(&entry[start..range.start], 0.0, egui::TextFormat { color: normal, ..Default::default() });
+                        text.append(&entry[range.clone()], 0.0, egui::TextFormat { color: egui::Color32::from_rgb(255, 195, 75), ..Default::default() });
+                        start = range.end;
+                    }
+                    text.append(&entry[start..], 0.0, egui::TextFormat { color: normal, ..Default::default() });
                     let row = ui.selectable_label(selected, text);
                     if selected && (up || down || response.changed()) { row.scroll_to_me(None); }
                     if row.clicked() { self.selected = index; activate = Some(entry.to_string()); }

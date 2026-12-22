@@ -24,3 +24,5 @@ Bootstrap: both tests passed on the user's Linux machine. Repository remains loc
 Read-only Pass CLI implemented for listing, searching and delegating clipboard copying. New code not compiled in preparation environment. Natural sorting and GUI remain pending.
 
 Pass CLI: all three tests and release build passed on the user's Linux machine; listing, search and copying verified manually. Desktop GUI prototype added; build and interaction tests pending. File search, configuration, Android and Windows adapters remain pending. GUI dependency choice is provisional until platform and resource tests.
+
+The eframe prototype passed Linux build and manual password copying. A separate experimental software renderer is provided for comparison; compilation and runtime validation are pending. It is not a production replacement.
