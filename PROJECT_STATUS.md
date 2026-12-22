@@ -17,3 +17,8 @@
 7. Implement Android read-only client and verify multi-recipient GPG compatibility.
 
 Open decisions: final name availability, GUI stack, Android crypto/Git backend, unlock strategy, supported OS versions and exact shortcut defaults.
+
+## Local development
+
+Bootstrap: both tests passed on the user's Linux machine. Repository remains local; no GitHub required.
+Read-only Pass CLI implemented for listing, searching and delegating clipboard copying. New code not compiled in preparation environment. Natural sorting and GUI remain pending.

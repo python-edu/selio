@@ -1,5 +1,6 @@
 //! Shared search primitives. No platform or UI dependencies.
 
+pub mod pass;
 /// Lower ranks are better. Empty queries match every candidate.
 pub fn match_rank(query: &str, candidate: &str, case_sensitive: bool) -> Option<u8> {
     let (query, candidate) = if case_sensitive {

@@ -4,3 +4,8 @@
 
 - Initial project specification and architecture.
 - Initial search ranking prototype and unit tests (unverified).
+
+## Unreleased
+
+- Add read-only Pass CLI and filesystem listing test.
+- Keep development local without hosted CI requirements.
