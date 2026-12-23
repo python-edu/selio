@@ -10,3 +10,7 @@ fontdue = "0.9"
 toml_edit = "0.22"
 shlex = "1"
 tempfile = "3"
+arboard = { version = "3.6", default-features = false, features = ["wayland-data-control"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"

@@ -11,7 +11,7 @@ The desktop executable uses winit, softbuffer and fontdue. The search core remai
 
 Future CI: native Linux and Windows builds, formatting, Clippy, tests, security audits and Android build/device validation. Never use a real password store for mutation tests.
 
-Local development does not require GitHub. Test the read-only CLI with `cargo run -- pass list` and `cargo run -- pass search QUERY`. Copy only after verifying the selected identifier. Pass handles clipboard expiry; Selio does not read the decrypted value.
+Local development does not require GitHub. Test the read-only CLI with `cargo run -- pass list` and `cargo run -- pass search QUERY`. Copy only after verifying the selected identifier. Selio handles clipboard expiry; decrypted values pass through memory and private pipes.
 
 The desktop GUI uses software rendering with X11/Wayland support. Run `selio` for the menu or `selio pass` for the password picker. Set SELIO_FONT to a local TrueType font if automatic lookup fails. No fonts are bundled. Android, Windows, DPI, IME and accessibility are not validated. A graphical GPG pinentry may be needed.
 

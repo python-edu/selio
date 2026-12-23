@@ -1,31 +1,76 @@
 mod gui;
+mod diagnostic;
 
 use std::{env, io};
 
 fn run() -> io::Result<()> {
-    let args: Vec<String> = env::args().skip(1).collect();
+    let mut args: Vec<String> = env::args().skip(1).collect();
+    if let [flag, text] = args.as_slice() {
+        if flag == "--clipboard-owner" { return selio::clipboard::owner(text == "secret"); }
+    }
+    if let [flag, manager, entry] = args.as_slice() {
+        if flag == "--password-copy" {
+            let backend = match manager.as_str() {
+                "pass" => selio::pass::Manager::Pass(selio::pass::store_path()?),
+                "gopass" => selio::pass::Manager::Gopass,
+                _ => return Err(io::Error::other("Unknown password manager")),
+            };
+            return backend.decrypt_and_copy(entry);
+        }
+    }
+    let foreground = args.first().is_some_and(|arg| arg == "--foreground");
+    if foreground { args.remove(0); }
+    let graphical = match args.as_slice() {
+        [] => true,
+        [mode] => mode == "pass" || mode == "files",
+        [mode, _] => mode == "files",
+        _ => false,
+    };
+    if graphical && !foreground {
+        // Validate an explicit scope before returning control to the shell.
+        if let [mode, root] = args.as_slice() {
+            if mode == "files" { std::fs::canonicalize(root)?; }
+        }
+        let mut command = std::process::Command::new(env::current_exe()?);
+        command.arg("--foreground").args(&args)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::CommandExt;
+            // Detach from the shell's terminal and job-control session.
+            // SAFETY: setsid is async-signal-safe and no allocation is needed.
+            unsafe { command.pre_exec(|| {
+                if libc::setsid() == -1 { return Err(io::Error::last_os_error()); }
+                Ok(())
+            }); }
+        }
+        command.spawn()?;
+        return Ok(());
+    }
     match args.as_slice() {
         [] => gui::open(false, None)?,
         [mode] if mode == "pass" => gui::open(true, None)?,
         [mode] if mode == "files" => gui::open(false, Some(env::current_dir()?))?,
         [mode, root] if mode == "files" => gui::open(false, Some(std::fs::canonicalize(root)?))?,
         [mode, action] if mode == "pass" && action == "list" => {
-            for entry in selio::pass::entries(&selio::pass::store_path()?)? { println!("{entry}"); }
+            for entry in selio::pass::Manager::selected()?.entries()? { println!("{entry}"); }
         }
         [mode, action, query] if mode == "pass" && action == "search" => {
-            let mut matches: Vec<_> = selio::pass::entries(&selio::pass::store_path()?)?
+            let mut matches: Vec<_> = selio::pass::Manager::selected()?.entries()?
                 .into_iter().filter_map(|entry| selio::match_rank(query, &entry, false).map(|rank| (rank, entry))).collect();
             matches.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| selio::natural_cmp(&a.1, &b.1)));
             for (_, entry) in matches { println!("{entry}"); }
         }
         [mode, action, entry] if mode == "pass" && action == "copy" => {
-            selio::pass::copy(&selio::pass::store_path()?, entry)?;
+            selio::pass::Manager::selected()?.copy(entry)?;
         }
-        _ => eprintln!("Usage: selio | selio files [DIRECTORY] | selio pass | selio pass list | selio pass search QUERY | selio pass copy ENTRY"),
+        _ => return Err(io::Error::new(io::ErrorKind::InvalidInput, "Usage: selio | selio files [DIRECTORY] | selio pass | selio pass list | selio pass search QUERY | selio pass copy ENTRY")),
     }
     Ok(())
 }
 
 fn main() {
-    if let Err(error) = run() { eprintln!("selio: {error}"); std::process::exit(1); }
+    if let Err(error) = run() { diagnostic::record("Startup or command failed", Some(error.kind())); std::process::exit(1); }
 }

@@ -1,6 +1,7 @@
 //! Shared search primitives. No platform or UI dependencies.
 
 pub mod pass;
+pub mod clipboard;
 pub mod files;
 pub mod config;
 pub mod file_search;

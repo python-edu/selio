@@ -20,3 +20,7 @@ File picker prototype added; Linux build and manual tests pending. Configurable 
 File search now uses a background ranking worker and bounded result snapshots. Large-home responsiveness and Linux application launching require manual verification. The in-memory path inventory still grows with the number of discovered entries.
 
 Editor settings prototype: TOML persistence and PATH-based known editor discovery. Desktop registry discovery, terminal editor launching and directory settings remain pending.
+
+Linux: desktop editor label, restore ordering/color and background password listing implemented; local build and manual verification pending. Clipboard ownership and GUI state simplification remain open.
+
+- Unify native clipboard handling for paths and passwords; Linux runtime verification pending.

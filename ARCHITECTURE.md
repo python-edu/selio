@@ -29,4 +29,6 @@ Implement and test search core first. Then implement read-only Pass listing and 
 
 ## Desktop GUI
 
-The selected desktop renderer uses winit, softbuffer and fontdue in `src/gui.rs`. It does not require OpenGL. The eframe experiment was removed after Linux measurements showed lower memory use, binary size and dependency count with software rendering. Android may use a separate frontend; compatibility is not yet verified. The picker holds identifiers only and delegates copying to Pass. Copying is currently synchronous; GPG prompting may block interaction.
+The selected desktop renderer uses winit, softbuffer and fontdue in `src/gui.rs`. It does not require OpenGL. The eframe experiment was removed after Linux measurements showed lower memory use, binary size and dependency count with software rendering. Android may use a separate frontend; compatibility is not yet verified. The picker holds identifiers only. A cancellable worker decrypts and passes the first line through a private pipe to a native clipboard owner.
+
+Password listing uses a background thread and a one-shot channel. The GUI polls while loading; leaving the password picker drops its receiver, so stale results cannot replace another page. The worker itself is not cancelled. The editor settings label reports the desktop text/plain association, while opening still uses the existing per-file system association.

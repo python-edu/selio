@@ -13,12 +13,15 @@ fn exclusion_array(names: &[String]) -> toml_edit::Array {
 }
 fn exclusion_template(text: &str) -> io::Result<String> {
     let doc = parse(text)?;
-    let mut result = text.lines().map(|line| if line.trim_start().starts_with("# excluded_directories =") { exclusion_slot() } else { line.to_owned() }).collect::<Vec<_>>().join("\n") + "\n";
+    let mut result = text.lines().map(|line| if line.trim_start().starts_with("# excluded_directories =") { exclusion_slot() } else if line.trim() == "# use_exclusions = true" { "# use_exclusions = false".into() } else { line.to_owned() }).collect::<Vec<_>>().join("\n") + "\n";
     if !doc.contains_key("excluded_directories") && !result.lines().any(|l| l.trim() == exclusion_slot()) {
         result = format!("{result}\n# Directory names excluded at every nesting level.\n{}\n", exclusion_slot());
     }
-    if !doc.contains_key("use_exclusions") && !text.lines().any(|l| l.trim() == "# use_exclusions = true") {
-        result = format!("{result}\n# Enable directory exclusions.\n# use_exclusions = true\n");
+    if !doc.contains_key("use_exclusions") && !result.lines().any(|l| l.trim() == "# use_exclusions = false") {
+        result = format!("{result}\n# Enable directory exclusions.\n# use_exclusions = false\n");
+    }
+    if !doc.contains_key("password_manager") && !result.lines().any(|l| l.trim() == "# password_manager = \"auto\"") {
+        result.push_str("\n# Password manager: auto, pass, gopass.\n# password_manager = \"auto\"\n");
     }
     Ok(result)
 }
@@ -32,7 +35,7 @@ fn read_exclusions(text: &str) -> io::Result<Vec<String>> {
 }
 pub fn exclusions() -> io::Result<Vec<String>> { read_exclusions(&read()?) }
 pub fn use_exclusions() -> io::Result<bool> {
-    match parse(&read()?)?.get("use_exclusions") { None => Ok(true), Some(v) => v.as_bool().ok_or_else(|| io::Error::other("Expected boolean")) }
+    match parse(&read()?)?.get("use_exclusions") { None => Ok(false), Some(v) => v.as_bool().ok_or_else(|| io::Error::other("Expected boolean")) }
 }
 fn update_exclusion_setting(text: &str, key: &str, slot: &str, entry: &str) -> io::Result<String> {
     let text = exclusion_template(text)?;
@@ -43,8 +46,12 @@ fn update_exclusion_setting(text: &str, key: &str, slot: &str, entry: &str) -> i
     let mut result = String::new();
     let mut inserted = false;
     for line in doc.to_string().lines() {
-        if line.trim() == slot || line.trim() == active {
-            if !inserted { result.push_str(entry); result.push('\n'); inserted = true; }
+        if line.trim() == slot || line.trim() == active || line.trim().strip_prefix(&active).is_some_and(|tail| tail.trim_start().starts_with('#')) {
+            if !inserted {
+                result.push_str(entry);
+                if let Some(tail) = line.trim().strip_prefix(&active) { result.push_str(tail); }
+                result.push('\n'); inserted = true;
+            }
         } else { result.push_str(line); result.push('\n'); }
     }
     if !inserted { return Err(io::Error::other("Configuration slot not found")); }
@@ -55,14 +62,14 @@ pub fn save_exclusions(names: Option<&[String]>) -> io::Result<()> {
     if names.is_some_and(|ns| ns.iter().any(|n| !valid_name(n))) { return Err(io::Error::other("Enter a directory name, not a path")); }
     let slot = exclusion_slot();
     let entry = names.map(|ns| format!("excluded_directories = {}", exclusion_array(ns))).unwrap_or_else(|| slot.clone());
-    write_config(&update_exclusion_setting(&read()?, "excluded_directories", &slot, &entry)?)
+    modify_config(|text| update_exclusion_setting(text, "excluded_directories", &slot, &entry))
 }
 pub fn save_use_exclusions(enabled: bool) -> io::Result<()> {
-    let slot = "# use_exclusions = true";
-    write_config(&update_exclusion_setting(&read()?, "use_exclusions", slot, if enabled { slot } else { "use_exclusions = false" })?)
+    let slot = "# use_exclusions = false";
+    modify_config(|text| update_exclusion_setting(text, "use_exclusions", slot, if enabled { "use_exclusions = true" } else { slot }))
 }
 
-fn path() -> io::Result<PathBuf> {
+pub fn path() -> io::Result<PathBuf> {
     let root = if cfg!(windows) { std::env::var_os("APPDATA").map(PathBuf::from) } else { std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).or_else(|| crate::files::home().ok().map(|p| p.join(".config"))) };
     Ok(root.ok_or_else(|| io::Error::other("Configuration directory unavailable"))?.join("selio/config.toml"))
 }
@@ -78,7 +85,15 @@ fn read() -> io::Result<String> {
         },
         Err(e) if e.kind() == io::ErrorKind::NotFound => {
             std::fs::create_dir_all(path.parent().unwrap())?;
-            let text = exclusion_template(TEMPLATE)?; std::fs::write(&path, &text)?; Ok(text)
+            let text = exclusion_template(TEMPLATE)?;
+            use std::io::Write;
+            let mut tmp = tempfile::NamedTempFile::new_in(path.parent().unwrap())?;
+            tmp.write_all(text.as_bytes())?;
+            match tmp.persist_noclobber(&path) {
+                Ok(_) => Ok(text),
+                Err(e) if e.error.kind() == io::ErrorKind::AlreadyExists => read(),
+                Err(e) => Err(e.error),
+            }
         }
         Err(e) => Err(e),
     }
@@ -97,21 +112,21 @@ pub fn hidden(key: &str) -> io::Result<bool> {
 }
 pub fn save_hidden(key: &str, enabled: bool) -> io::Result<()> {
     if !matches!(key, "hidden_files" | "hidden_directories") { return Err(io::Error::other("Unknown setting")); }
-    let text = read()?;
-    let mut doc = parse(&text)?;
     let slot = format!("# {key} = false");
     let entry = if enabled { format!("{key} = true") } else { slot.clone() };
-    let updated = if doc.contains_key(key) {
-        doc[key] = toml_edit::value(false);
-        doc.to_string().lines().map(|line| if line.trim() == format!("{key} = false") { entry.as_str() } else { line }).collect::<Vec<_>>().join("\n") + "\n"
-    } else { text.replace(&slot, &entry) };
-    parse(&updated)?;
-    write_config(&updated)
+    modify_config(|text| update_exclusion_setting(text, key, &slot, &entry))
+}
+fn executable(path: &Path) -> bool {
+    if !path.is_file() { return false; }
+    #[cfg(unix)]
+    { use std::os::unix::fs::PermissionsExt; path.metadata().is_ok_and(|m| m.permissions().mode() & 0o111 != 0) }
+    #[cfg(not(unix))]
+    { true }
 }
 pub fn available(program: &str) -> bool {
     let p = Path::new(program);
-    if p.is_absolute() || p.components().count() > 1 { return p.is_file(); }
-    std::env::var_os("PATH").is_some_and(|paths| std::env::split_paths(&paths).any(|dir| dir.join(program).is_file() || (cfg!(windows) && dir.join(format!("{program}.exe")).is_file())))
+    if p.is_absolute() || p.components().count() > 1 { return executable(p); }
+    std::env::var_os("PATH").is_some_and(|paths| std::env::split_paths(&paths).any(|dir| executable(&dir.join(program)) || (cfg!(windows) && dir.join(format!("{program}.exe")).is_file())))
 }
 pub fn candidates() -> Vec<Vec<String>> {
     let mut result = Vec::new();
@@ -122,9 +137,29 @@ pub fn candidates() -> Vec<Vec<String>> {
 }
 pub fn save_editor(args: &[String]) -> io::Result<()> {
     if !args.is_empty() && !available(&args[0]) { return Err(io::Error::other("Editor executable not found")); }
-    let updated = update_editor(&read()?, args)?;
+    modify_config(|text| update_editor(text, args))
+}
+// Serialize read-modify-write transactions between Selio instances.
+fn modify_config(update: impl FnOnce(&str) -> io::Result<String>) -> io::Result<()> {
+    let path = path()?;
+    std::fs::create_dir_all(path.parent().unwrap())?;
+    #[cfg(unix)]
+    let _lock = {
+        use std::os::fd::AsRawFd;
+        let file = std::fs::OpenOptions::new().create(true).truncate(false).write(true)
+            .open(path.with_extension("lock"))?;
+        loop {
+            if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX) } == 0 { break; }
+            let error = io::Error::last_os_error();
+            if error.kind() != io::ErrorKind::Interrupted { return Err(error); }
+        }
+        file
+    };
+    let updated = update(&read()?)?;
+    parse(&updated)?;
     write_config(&updated)
 }
+
 fn write_config(updated: &str) -> io::Result<()> {
     let path = path()?;
     let mut tmp = tempfile::NamedTempFile::new_in(path.parent().unwrap())?;
@@ -188,4 +223,46 @@ mod tests {
         let args = vec!["ed".into(), "--gui".into()];
         assert_eq!(update_editor(&old, &args).unwrap(), update_editor(TEMPLATE, &args).unwrap());
     }
+}
+
+fn parse_password_manager(text: &str) -> io::Result<String> {
+    let doc = parse(text)?;
+    match doc.get("password_manager") {
+        None => Ok("auto".into()),
+        Some(v) => v.as_str().filter(|s| matches!(*s, "auto" | "pass" | "gopass"))
+            .map(str::to_owned).ok_or_else(|| io::Error::other("Invalid password_manager")),
+    }
+}
+pub fn password_manager() -> io::Result<String> { parse_password_manager(&read()?) }
+pub fn save_password_manager(manager: &str) -> io::Result<()> {
+    if !matches!(manager, "auto" | "pass" | "gopass") { return Err(io::Error::other("Invalid password_manager")); }
+    modify_config(|text| {
+        let mut doc = parse(text)?;
+        doc["password_manager"] = toml_edit::value(manager);
+        Ok(doc.to_string())
+    })
+}
+#[cfg(test)]
+#[test]
+fn password_manager_setting() {
+    assert_eq!(parse_password_manager("").unwrap(), "auto");
+    assert_eq!(parse_password_manager("password_manager = \"gopass\"").unwrap(), "gopass");
+    assert!(parse_password_manager("password_manager = true").is_err());
+}
+
+pub fn restore_all_defaults() -> io::Result<()> {
+    modify_config(|_| exclusion_template(TEMPLATE))
+}
+
+/// Report the desktop association for plain text, not the shell EDITOR variable.
+pub fn system_editor_label() -> String {
+    let output = std::process::Command::new("xdg-mime")
+        .args(["query", "default", "text/plain"])
+        .stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null()).output();
+    let name = output.ok().filter(|o| o.status.success())
+        .and_then(|o| String::from_utf8(o.stdout).ok());
+    let name = name.as_deref().unwrap_or("").trim();
+    let name = name.strip_suffix(".desktop").unwrap_or(name);
+    if name.is_empty() { "System default (unknown)".into() }
+    else { format!("System default ({name})") }
 }
