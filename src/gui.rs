@@ -9,13 +9,25 @@ use render::*;
 const HEADER_EXTRA: usize = 14;
 const ROW_TOP: usize = 74 + HEADER_EXTRA;
 
+struct PasswordList {
+    receiver: std::sync::mpsc::Receiver<io::Result<(Vec<String>, selio::pass::Manager)>>,
+    cancelled: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    worker: Option<std::thread::JoinHandle<()>>,
+}
+impl Drop for PasswordList {
+    fn drop(&mut self) {
+        self.cancelled.store(true, std::sync::atomic::Ordering::Relaxed);
+        if let Some(worker) = self.worker.take() { let _ = worker.join(); }
+    }
+}
+
 struct Picker {
     window: Option<Rc<Window>>,
     surface: Option<softbuffer::Surface<Rc<Window>, Rc<Window>>>,
     font: Font,
     fatal_error: Option<String>,
     manager: Option<selio::pass::Manager>,
-    password_list: Option<std::sync::mpsc::Receiver<io::Result<(Vec<String>, selio::pass::Manager)>>>,
+    password_list: Option<PasswordList>,
     default_editor: String,
     copy_result: Option<std::process::Child>,
     entries: Vec<String>,
@@ -55,12 +67,7 @@ impl Drop for Picker {
 impl Picker {
     fn cancel_copy(&mut self) {
         if let Some(mut child) = self.copy_result.take() {
-            if matches!(child.try_wait(), Ok(None)) {
-                #[cfg(unix)]
-                unsafe { libc::kill(-(child.id() as i32), libc::SIGKILL); }
-                let _ = child.kill();
-                let _ = child.wait();
-            }
+            selio::pass::stop_child(&mut child);
         }
     }
 
@@ -70,12 +77,14 @@ impl Picker {
         self.entries.clear(); self.error.clear();
         self.manager = None;
         let (sender, receiver) = std::sync::mpsc::channel();
-        self.password_list = Some(receiver);
+        let cancelled = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         self.busy = true;
-        std::thread::spawn(move || {
-            let result = selio::pass::Manager::selected().and_then(|manager| Ok((manager.entries()?, manager)));
+        let token = cancelled.clone();
+        let worker = std::thread::spawn(move || {
+            let result = selio::pass::Manager::selected().and_then(|manager| Ok((manager.entries_until(&|| token.load(std::sync::atomic::Ordering::Relaxed))?, manager)));
             let _ = sender.send(result);
         });
+        self.password_list = Some(PasswordList { receiver, cancelled, worker: Some(worker) });
         self.refresh();
     }
     fn load_files(&mut self, root: PathBuf) {
@@ -347,7 +356,7 @@ impl ApplicationHandler for Picker {
     fn about_to_wait(&mut self, el: &ActiveEventLoop) {
         if let Some(receiver) = &self.password_list {
             use std::sync::mpsc::TryRecvError;
-            match receiver.try_recv() {
+            match receiver.receiver.try_recv() {
                 Err(TryRecvError::Empty) => el.set_control_flow(winit::event_loop::ControlFlow::WaitUntil(std::time::Instant::now() + std::time::Duration::from_millis(50))),
                 result => {
                     self.password_list = None;

@@ -24,3 +24,5 @@ Editor settings prototype: TOML persistence and PATH-based known editor discover
 Linux: desktop editor label, restore ordering/color and background password listing implemented; local build and manual verification pending. Clipboard ownership and GUI state simplification remain open.
 
 - Unify native clipboard handling for paths and passwords; Linux runtime verification pending.
+
+- Password list cancellation implemented; local tests and GUI verification pending.

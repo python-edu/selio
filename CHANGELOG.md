@@ -45,3 +45,5 @@
 - Load password identifiers in a background worker; discard results after leaving the picker.
 
 - Unify native clipboard handling for paths and passwords; Linux runtime verification pending.
+
+- Cancel background password listing on picker exit; terminate and reap the Gopass listing process.

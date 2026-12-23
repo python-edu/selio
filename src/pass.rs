@@ -10,14 +10,24 @@ pub fn store_path() -> io::Result<PathBuf> {
 
 /// Enumerate identifiers without decrypting files or following symlinks.
 pub fn entries(root: &Path) -> io::Result<Vec<String>> {
-    fn walk(dir: &Path, prefix: &str, out: &mut Vec<String>) -> io::Result<()> {
+    entries_until(root, &|| false)
+}
+
+fn check_cancel(cancel: &impl Fn() -> bool) -> io::Result<()> {
+    if cancel() { Err(io::Error::new(io::ErrorKind::Interrupted, "Cancelled")) } else { Ok(()) }
+}
+
+fn entries_until(root: &Path, cancel: &impl Fn() -> bool) -> io::Result<Vec<String>> {
+    fn walk(dir: &Path, prefix: &str, out: &mut Vec<String>, cancel: &impl Fn() -> bool) -> io::Result<()> {
+        check_cancel(cancel)?;
         for entry in fs::read_dir(dir)? {
+            check_cancel(cancel)?;
             let entry = entry?;
             let kind = entry.file_type()?;
             let Ok(name) = entry.file_name().into_string() else { continue; };
             if name.starts_with('.') || name.contains('\n') || name.contains('\r') { continue; }
             if kind.is_dir() {
-                walk(&entry.path(), &format!("{prefix}{name}/"), out)?;
+                walk(&entry.path(), &format!("{prefix}{name}/"), out, cancel)?;
             } else if kind.is_file() {
                 if let Some(stem) = name.strip_suffix(".gpg") {
                     if !stem.is_empty() { out.push(format!("{prefix}{stem}")); }
@@ -27,7 +37,8 @@ pub fn entries(root: &Path) -> io::Result<Vec<String>> {
         Ok(())
     }
     let mut out = Vec::new();
-    walk(root, "", &mut out)?;
+    walk(root, "", &mut out, cancel)?;
+    check_cancel(cancel)?;
     out.sort_by(|a, b| crate::natural_cmp(a, b));
     Ok(out)
 }
@@ -73,12 +84,43 @@ impl Manager {
         } else { setting })
     }
     pub fn entries(&self) -> io::Result<Vec<String>> {
+        self.entries_until(&|| false)
+    }
+    pub fn entries_until(&self, cancel: &impl Fn() -> bool) -> io::Result<Vec<String>> {
+        check_cancel(cancel)?;
         match self {
-            Self::Pass(root) => entries(root),
+            Self::Pass(root) => entries_until(root, cancel),
             Self::Gopass => {
-                let output = Command::new("gopass").args(["list", "--flat"]).output()?;
-                if !output.status.success() { return Err(io::Error::other("Gopass list failed")); }
-                let text = String::from_utf8(output.stdout).map_err(io::Error::other)?;
+                let mut command = Command::new("gopass");
+                command.args(["list", "--flat"])
+                    .stdin(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null())
+                    .stdout(std::process::Stdio::piped());
+                #[cfg(unix)]
+                { use std::os::unix::process::CommandExt; command.process_group(0); }
+                let mut child = command.spawn()?;
+                let mut stdout = child.stdout.take().expect("piped stdout");
+                let reader = std::thread::spawn(move || {
+                    use std::io::Read;
+                    let mut text = String::new();
+                    stdout.read_to_string(&mut text)?;
+                    Ok::<_, io::Error>(text)
+                });
+                let status = loop {
+                    if cancel() {
+                        stop_child(&mut child);
+                        let _ = reader.join();
+                        return Err(io::Error::new(io::ErrorKind::Interrupted, "Cancelled"));
+                    }
+                    match child.try_wait() {
+                        Ok(Some(status)) => break status,
+                        Ok(None) => std::thread::sleep(std::time::Duration::from_millis(25)),
+                        Err(error) => { stop_child(&mut child); let _ = reader.join(); return Err(error); }
+                    }
+                };
+                let text = reader.join().map_err(|_| io::Error::other("Gopass reader stopped"))??;
+                if !status.success() { return Err(io::Error::other("Gopass list failed")); }
+                check_cancel(cancel)?;
                 let mut names: Vec<_> = text.lines().filter(|s| valid_identifier(s)).map(str::to_owned).collect();
                 names.sort_by(|a,b| crate::natural_cmp(a,b));
                 names.dedup();
@@ -121,6 +163,14 @@ impl Manager {
     }
 
 }
+pub fn stop_child(child: &mut std::process::Child) {
+    if !matches!(child.try_wait(), Ok(Some(_))) {
+        #[cfg(unix)]
+        unsafe { libc::kill(-(child.id() as i32), libc::SIGKILL); }
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+}
 fn valid_identifier(name: &str) -> bool {
     !name.is_empty() && !name.starts_with('-') && !name.chars().any(char::is_control)
         && name.split('/').all(|p| !p.is_empty() && p != "." && p != "..")
@@ -129,6 +179,13 @@ fn valid_identifier(name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn cancelled_listing() {
+        let root = tempfile::tempdir().unwrap();
+        let manager = Manager::Pass(root.path().to_owned());
+        assert_eq!(manager.entries_until(&|| true).unwrap_err().kind(), io::ErrorKind::Interrupted);
+        assert!(manager.entries().unwrap().is_empty());
+    }
     #[test]
     fn list_without_decryption() {
         let root = std::env::temp_dir().join(format!("selio-test-{}", std::process::id()));
