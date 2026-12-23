@@ -14,3 +14,9 @@
 4. Implement Android read-only client and verify multi-recipient GPG compatibility.
 
 Open decisions: final name, Android crypto/Git backend, unlock strategy, supported OS versions and exact shortcuts. DPI, IME, accessibility and asynchronous copying remain pending.
+
+File picker prototype added; Linux build and manual tests pending. Configurable exclusions, cached ranking and clipboard paths remain pending.
+
+File search now uses a background ranking worker and bounded result snapshots. Large-home responsiveness and Linux application launching require manual verification. The in-memory path inventory still grows with the number of discovered entries.
+
+Editor settings prototype: TOML persistence and PATH-based known editor discovery. Desktop registry discovery, terminal editor launching and directory settings remain pending.

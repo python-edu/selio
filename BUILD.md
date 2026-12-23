@@ -23,3 +23,5 @@ ln -sfn ~/selio/target/release/selio ~/.local/bin/selio
 ```
 
 Subsequent `cargo build --release` builds update the linked executable.
+
+Run `selio files [DIRECTORY]` to search a directory (home by default). Hidden entries and symlinks are skipped. Opening is enabled after discovery finishes.

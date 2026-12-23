@@ -17,3 +17,9 @@
 - Add multi-term AND search and match highlighting.
 - Select software rendering and remove eframe.
 - Add shared natural numeric sorting for CLI and GUI.
+
+- Add experimental asynchronous file discovery and file picker.
+
+- Move file ranking off the GUI thread; use breadth-first discovery, bounded channels and incremental snapshots (up to 1000 ranked results).
+- Allow opening results while scanning; support `SELIO_EDITOR` on Linux for common text extensions.
+- Add Set / Editor, persistent TOML configuration and manual executable arguments; remove SELIO_EDITOR override.

@@ -1,11 +1,28 @@
 //! Shared search primitives. No platform or UI dependencies.
 
 pub mod pass;
+pub mod files;
+pub mod config;
+pub mod file_search;
 /// Lower ranks are better. Empty queries match every candidate.
 pub fn match_rank(query: &str, candidate: &str, case_sensitive: bool) -> Option<u8> {
-    query.split_whitespace().try_fold(0, |rank, term| {
+    let rank = query.split_whitespace().try_fold(0, |rank, term| {
         single_rank(term, candidate, case_sensitive).map(|next| rank.max(next))
-    })
+    })?;
+    if query.split_whitespace().count() < 2 { return Some(rank); }
+    let terms: Vec<String> = query.split_whitespace().map(|t| if case_sensitive { t.to_owned() } else { t.to_lowercase() }).collect();
+    let folded = if case_sensitive { candidate.to_owned() } else { candidate.to_lowercase() };
+    let leaf = folded.rsplit(['/', '\\']).next().unwrap_or(&folded);
+    // Longest terms first: prefer separate occurrences rather than reusing a prefix.
+    let mut terms = terms;
+    terms.sort_by_key(|t| (std::cmp::Reverse(t.len()), t.clone()));
+    let mut used = Vec::<std::ops::Range<usize>>::new();
+    for term in &terms {
+        if let Some(start) = folded.char_indices().map(|(i, _)| i).find(|&i| folded[i..].starts_with(term) && used.iter().all(|r| i + term.len() <= r.start || i >= r.end)) {
+            used.push(start..start + term.len());
+        } else { return Some(rank + 8); }
+    }
+    Some(rank + if terms.iter().any(|t| leaf.contains(t)) { 0 } else { 4 })
 }
 
 fn single_rank(query: &str, candidate: &str, case_sensitive: bool) -> Option<u8> {
@@ -109,6 +126,14 @@ mod tests {
         assert_eq!(match_rank("  user   abc ", entry, false), Some(2));
         assert_eq!(match_rank("   ", entry, false), Some(0));
         assert_eq!(match_rank("USER abc", entry, true), None);
+    }
+
+    #[test]
+    fn distinct_path_terms() {
+        for query in ["githu git", "git githu"] {
+            assert!(match_rank(query, "old/github/git_intro", false) < match_rank(query, "old/github", false));
+            assert!(match_rank(query, "old/github/git_intro", false) < match_rank(query, "old/github/git_intro/other", false));
+        }
     }
 
     #[test]
