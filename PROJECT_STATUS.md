@@ -26,3 +26,7 @@ Linux: desktop editor label, restore ordering/color and background password list
 - Unify native clipboard handling for paths and passwords; Linux runtime verification pending.
 
 - Password list cancellation implemented; local tests and GUI verification pending.
+
+- Typed settings navigation and shared page reset implemented; local build and tests pending. Next: consolidate background polling and reduce redundant state.
+
+- Unified background polling and derived password loading state; local compilation and tests pending.

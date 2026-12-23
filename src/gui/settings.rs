@@ -1,19 +1,18 @@
 //! Settings pages and actions.
-use super::Picker;
+use super::{Page, Picker, SettingsPage::{self, *}};
 
 impl Picker {
-    pub(super) fn settings_page(&mut self, page: u8) {
-        if page == 1 || page == 2 { self.default_editor = selio::config::system_editor_label(); }
-        self.settings = page; self.query.clear(); self.selected = 0; self.offset = 0; self.error.clear();
+    pub(super) fn settings_page(&mut self, page: SettingsPage) {
+        if matches!(page, Root | Editor) { self.default_editor = selio::config::system_editor_label(); }
+        self.reset_page(Page::Settings(page));
         self.entries = match page {
-            0 => vec!["Passwords".into(), "Files".into(), "Set".into()],
-            1 => vec!["Editor".into(), "Hidden files".into(), "Hidden directories".into(), "Excluded directories".into(), "Use exclusions".into(), "Password manager".into(), "Restore all defaults".into()],
-            13 => vec!["Cancel".into(), "Confirm restore all defaults".into()],
-            12 => vec!["auto".into(), "pass".into(), "gopass".into()],
-            4 | 5 | 10 => vec!["No".into(), "Yes".into()],
-            7 => vec!["Show current exclusions".into(), "Add directory name".into(), "Remove directory name".into(), "Clear list".into(), "Restore defaults".into()],
-            9 | 11 => match selio::config::exclusions() { Ok(names) => names, Err(e) => { self.error = crate::diagnostic::message("Operation failed", &e); vec![] } },
-            2 => {
+            Root => vec!["Editor".into(), "Hidden files".into(), "Hidden directories".into(), "Excluded directories".into(), "Use exclusions".into(), "Password manager".into(), "Restore all defaults".into()],
+            RestoreDefaults => vec!["Cancel".into(), "Confirm restore all defaults".into()],
+            PasswordManager => vec!["auto".into(), "pass".into(), "gopass".into()],
+            HiddenFiles | HiddenDirectories | UseExclusions => vec!["No".into(), "Yes".into()],
+            Exclusions => vec!["Show current exclusions".into(), "Add directory name".into(), "Remove directory name".into(), "Clear list".into(), "Restore defaults".into()],
+            RemoveExclusion | CurrentExclusions => match selio::config::exclusions() { Ok(names) => names, Err(e) => { self.error = crate::diagnostic::message("Operation failed", &e); vec![] } },
+            Editor => {
                 self.editors.clear();
                 let mut rows = vec![self.default_editor.clone(), "Enter manually...".into()];
                 for args in selio::config::candidates() {
@@ -28,73 +27,74 @@ impl Picker {
                 }
                 rows
             },
-            _ => vec![],
+            ManualEditor | AddExclusion => vec![],
         };
         self.refresh();
     }
     fn save_editor(&mut self, args: Vec<String>) {
         match selio::config::save_editor(&args) {
-            Ok(()) => { self.settings_page(1); self.error = "Editor saved".into(); },
+            Ok(()) => { self.settings_page(Root); self.error = "Editor saved".into(); },
             Err(e) => self.error = crate::diagnostic::message("Operation failed", &e),
         }
     }
     pub(super) fn activate_settings(&mut self) {
-        if self.settings == 8 {
+        let Page::Settings(page) = self.page else { return; };
+        if page == AddExclusion {
             let result = selio::config::exclusions().and_then(|mut names| {
                 let name = self.query.trim().to_owned();
                 if !names.contains(&name) { names.push(name); }
                 selio::config::save_exclusions(Some(&names))
             });
-            match result { Ok(()) => self.settings_page(7), Err(e) => self.error = crate::diagnostic::message("Operation failed", &e) }
+            match result { Ok(()) => self.settings_page(Exclusions), Err(e) => self.error = crate::diagnostic::message("Operation failed", &e) }
             return;
         }
-        if self.settings == 3 {
+        if page == ManualEditor {
             match shlex::split(&self.query) { Some(args) if !args.is_empty() => self.save_editor(args), _ => self.error = "Enter a valid editor command".into() }
             return;
         }
         let Some(entry) = self.cached.get(self.selected).cloned() else { return; };
-        if self.settings == 11 { return; }
-        if self.settings == 1 { self.settings_page(match entry.as_str() { "Editor" => 2, "Hidden files" => 4, "Hidden directories" => 5, "Excluded directories" => 7, "Password manager" => 12, "Restore all defaults" => 13, _ => 10 }); return; }
-        if self.settings == 13 {
+        if page == CurrentExclusions { return; }
+        if page == Root { self.settings_page(match entry.as_str() { "Editor" => Editor, "Hidden files" => HiddenFiles, "Hidden directories" => HiddenDirectories, "Excluded directories" => Exclusions, "Password manager" => PasswordManager, "Restore all defaults" => RestoreDefaults, _ => UseExclusions }); return; }
+        if page == RestoreDefaults {
             if entry == "Confirm restore all defaults" {
                 match selio::config::restore_all_defaults() {
-                    Ok(()) => { self.settings_page(1); self.error = "Defaults restored".into(); },
+                    Ok(()) => { self.settings_page(Root); self.error = "Defaults restored".into(); },
                     Err(e) => self.error = crate::diagnostic::message("Operation failed", &e),
                 }
-            } else { self.settings_page(1); }
+            } else { self.settings_page(Root); }
             return;
         }
-        if self.settings == 12 {
-            match selio::config::save_password_manager(&entry) { Ok(()) => self.settings_page(1), Err(e) => self.error = crate::diagnostic::message("Operation failed", &e) }
+        if page == PasswordManager {
+            match selio::config::save_password_manager(&entry) { Ok(()) => self.settings_page(Root), Err(e) => self.error = crate::diagnostic::message("Operation failed", &e) }
             return;
         }
-        if self.settings == 7 {
+        if page == Exclusions {
             match entry.as_str() {
-                "Show current exclusions" => self.settings_page(11),
-                "Add directory name" => self.settings_page(8),
-                "Remove directory name" => self.settings_page(9),
-                _ => match selio::config::save_exclusions(if entry == "Clear list" { Some(&[]) } else { None }) { Ok(()) => self.settings_page(7), Err(e) => self.error = crate::diagnostic::message("Operation failed", &e) }
+                "Show current exclusions" => self.settings_page(CurrentExclusions),
+                "Add directory name" => self.settings_page(AddExclusion),
+                "Remove directory name" => self.settings_page(RemoveExclusion),
+                _ => match selio::config::save_exclusions(if entry == "Clear list" { Some(&[]) } else { None }) { Ok(()) => self.settings_page(Exclusions), Err(e) => self.error = crate::diagnostic::message("Operation failed", &e) }
             }
             return;
         }
-        if self.settings == 9 {
+        if page == RemoveExclusion {
             let result = selio::config::exclusions().and_then(|mut names| { names.retain(|n| n != &entry); selio::config::save_exclusions(Some(&names)) });
-            match result { Ok(()) => self.settings_page(9), Err(e) => self.error = crate::diagnostic::message("Operation failed", &e) }
+            match result { Ok(()) => self.settings_page(RemoveExclusion), Err(e) => self.error = crate::diagnostic::message("Operation failed", &e) }
             return;
         }
-        if self.settings == 10 {
-            match selio::config::save_use_exclusions(entry == "Yes") { Ok(()) => self.settings_page(1), Err(e) => self.error = crate::diagnostic::message("Operation failed", &e) }
+        if page == UseExclusions {
+            match selio::config::save_use_exclusions(entry == "Yes") { Ok(()) => self.settings_page(Root), Err(e) => self.error = crate::diagnostic::message("Operation failed", &e) }
             return;
         }
-        if matches!(self.settings, 4 | 5) {
-            let key = if self.settings == 4 { "hidden_files" } else { "hidden_directories" };
-            match selio::config::save_hidden(key, entry == "Yes") { Ok(()) => { self.settings_page(1); self.error = "Setting saved".into(); }, Err(e) => self.error = crate::diagnostic::message("Operation failed", &e) }
+        if matches!(page, HiddenFiles | HiddenDirectories) {
+            let key = if page == HiddenFiles { "hidden_files" } else { "hidden_directories" };
+            match selio::config::save_hidden(key, entry == "Yes") { Ok(()) => { self.settings_page(Root); self.error = "Setting saved".into(); }, Err(e) => self.error = crate::diagnostic::message("Operation failed", &e) }
             return;
         }
-        if self.settings == 2 {
+        if page == Editor {
             match entry.as_str() {
                 label if label == self.default_editor => self.save_editor(vec![]),
-                "Enter manually..." => self.settings_page(3),
+                "Enter manually..." => self.settings_page(ManualEditor),
                 _ => if let Some(args) = self.editors.get(&entry).cloned() { self.save_editor(args); },
             }
             return;

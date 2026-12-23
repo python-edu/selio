@@ -12,6 +12,29 @@ use background::PasswordList;
 const HEADER_EXTRA: usize = 14;
 const ROW_TOP: usize = 74 + HEADER_EXTRA;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Page { Menu, Files, Passwords, Settings(SettingsPage) }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SettingsPage {
+    Root, Editor, ManualEditor, HiddenFiles, HiddenDirectories, Exclusions,
+    AddExclusion, RemoveExclusion, UseExclusions, CurrentExclusions,
+    PasswordManager, RestoreDefaults,
+}
+
+impl SettingsPage {
+    fn parent(self) -> Page {
+        use SettingsPage::*;
+        match self {
+            Root => Page::Menu,
+            ManualEditor => Page::Settings(Editor),
+            AddExclusion | RemoveExclusion | CurrentExclusions => Page::Settings(Exclusions),
+            Editor | HiddenFiles | HiddenDirectories | Exclusions | UseExclusions
+            | PasswordManager | RestoreDefaults => Page::Settings(Root),
+        }
+    }
+}
+
 struct Picker {
     window: Option<Rc<Window>>,
     surface: Option<softbuffer::Surface<Rc<Window>, Rc<Window>>>,
@@ -27,10 +50,8 @@ struct Picker {
     offset: usize,
     mouse: (f64, f64),
     error: String,
-    passwords: bool,
-    settings: u8,
+    page: Page,
     editors: std::collections::HashMap<String, Vec<String>>,
-    files: bool,
     file_root: Option<PathBuf>,
     saved_files: Option<(PathBuf, String)>,
     modifiers: ModifiersState,
@@ -38,11 +59,10 @@ struct Picker {
     help: bool,
     search: Option<selio::file_search::Search>,
     generation: u64,
-    busy: bool,
+    search_busy: bool,
     count: usize,
     cached: Vec<String>,
-    file_kinds: std::collections::HashMap<String, selio::files::EntryKind>,
-    file_paths: std::collections::HashMap<String, PathBuf>,
+    file_rows: Vec<(PathBuf, selio::files::EntryKind)>,
 }
 // AltGr may be reported as Ctrl+Alt on Windows.
 fn accepts_text(modifiers: ModifiersState, text: &str) -> bool {
@@ -62,14 +82,17 @@ impl Picker {
         }
     }
 
-    fn load(&mut self) {
-        self.passwords = true;
+    fn reset_page(&mut self, page: Page) {
+        self.page = page;
         self.query.clear(); self.selected = 0; self.offset = 0;
         self.entries.clear(); self.error.clear();
+    }
+
+    fn load(&mut self) {
+        self.reset_page(Page::Passwords);
         self.manager = None;
         let (sender, receiver) = std::sync::mpsc::channel();
         let cancelled = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-        self.busy = true;
         let token = cancelled.clone();
         let worker = std::thread::spawn(move || {
             let result = selio::pass::Manager::selected().and_then(|manager| Ok((manager.entries_until(&|| token.load(std::sync::atomic::Ordering::Relaxed))?, manager)));
@@ -79,10 +102,9 @@ impl Picker {
         self.refresh();
     }
     fn load_files(&mut self, root: PathBuf) {
-        self.files = true; self.passwords = false; self.settings = 0;
-        self.file_root = Some(root.clone()); self.error.clear();
-        self.entries.clear(); self.query.clear(); self.selected = 0; self.offset = 0;
-        self.cached.clear(); self.file_paths.clear(); self.file_kinds.clear(); self.count = 0; self.busy = true; self.generation = 0;
+        self.reset_page(Page::Files);
+        self.file_root = Some(root.clone());
+        self.cached.clear(); self.file_rows.clear(); self.count = 0; self.search_busy = true; self.generation = 0;
         self.search = Some(selio::file_search::Search::start(root));
     }
     fn parent_scope(&mut self) {
@@ -91,11 +113,11 @@ impl Picker {
     fn refresh(&mut self) {
         if let Some(search) = &self.search {
             self.generation = search.query(&self.query);
-            self.cached.clear(); self.file_paths.clear(); self.file_kinds.clear(); self.count = 0; self.busy = true;
+            self.cached.clear(); self.file_rows.clear(); self.count = 0; self.search_busy = true;
         } else {
             let mut rows: Vec<_> = self.entries.iter().filter_map(|s| selio::match_rank(&self.query, s, false).map(|r| (r,s))).collect();
             rows.sort_by(|a,b| {
-                let restore = |s: &str| self.settings == 1 && s == "Restore all defaults";
+                let restore = |s: &str| self.page == Page::Settings(SettingsPage::Root) && s == "Restore all defaults";
                 restore(a.1).cmp(&restore(b.1)).then_with(|| a.0.cmp(&b.0)).then_with(|| selio::natural_cmp(a.1,b.1))
             });
             self.cached = rows.into_iter().map(|(_,s)| s.clone()).collect();
@@ -108,13 +130,16 @@ impl Picker {
         if self.selected >= self.offset + self.visible() { self.offset = self.selected + 1 - self.visible(); }
     }
     fn menu(&mut self) {
-        if self.files {
+        if self.page == Page::Files {
             self.saved_files = self.file_root.clone().map(|root| (root, self.query.clone()));
         }
         self.password_list = None;
-        self.search = None; self.files = false; self.passwords = false;
-        self.busy = false; self.count = 0;
-        self.file_paths.clear(); self.file_kinds.clear(); self.settings_page(0);
+        self.search = None;
+        self.search_busy = false; self.count = 0;
+        self.file_rows.clear();
+        self.reset_page(Page::Menu);
+        self.entries = vec!["Passwords".into(), "Files".into(), "Set".into()];
+        self.refresh();
     }
     fn resume_files(&mut self) {
         if let Some((root, query)) = self.saved_files.take() {
@@ -124,18 +149,18 @@ impl Picker {
         }
     }
     fn activate(&mut self, el: &ActiveEventLoop) {
-        if self.settings != 0 { self.activate_settings(); return; }
+        if matches!(self.page, Page::Settings(_)) { self.activate_settings(); return; }
         let Some(entry) = self.cached.get(self.selected).cloned() else { return; };
-        if self.files {
-            if let Some(path) = self.file_paths.get(&entry).cloned() {
+        if self.page == Page::Files {
+            if let Some(path) = self.file_rows.get(self.selected).map(|(path, _)| path.clone()) {
                 if path.is_dir() { self.load_files(path); return; }
                 match selio::files::open(&path) { Ok(()) => el.exit(), Err(e) => self.error = crate::diagnostic::message("Operation failed", &e) }
             }
             return;
         }
-        if !self.passwords {
+        if self.page != Page::Passwords {
             if entry == "Files" { self.resume_files(); }
-            else if entry == "Set" { self.settings_page(1); }
+            else if entry == "Set" { self.settings_page(SettingsPage::Root); }
             else { self.load(); }
             return;
         }
@@ -181,7 +206,6 @@ impl ApplicationHandler for Picker {
             if let WindowEvent::KeyboardInput { event, is_synthetic: false, .. } = &event {
                 if self.focused && event.state == ElementState::Pressed && event.logical_key == Key::Named(NamedKey::Escape) {
                     self.cancel_copy(); self.error = "Copy cancelled".into();
-                    el.set_control_flow(winit::event_loop::ControlFlow::Wait);
                     if let Some(w) = &self.window { w.request_redraw(); }
                     return;
                 }
@@ -206,21 +230,21 @@ impl ApplicationHandler for Picker {
                     if event.logical_key == Key::Named(NamedKey::Escape) { self.help = false; if let Some(w)=&self.window {w.request_redraw();} }
                     return;
                 }
-                if self.files {
+                if self.page == Page::Files {
                     if self.modifiers.control_key() && !self.modifiers.alt_key() && matches!(&event.logical_key, Key::Character(c) if c.eq_ignore_ascii_case("c")) {
-                        if let Some(path)=self.cached.get(self.selected).and_then(|s|self.file_paths.get(s)) { match selio::files::copy_path(path) { Ok(())=>el.exit(), Err(e)=>self.error=crate::diagnostic::message("File operation failed", &e) } }
+                        if let Some(path)=self.file_rows.get(self.selected).map(|(path, _)| path) { match selio::files::copy_path(path) { Ok(())=>el.exit(), Err(e)=>self.error=crate::diagnostic::message("File operation failed", &e) } }
                         if let Some(w)=&self.window {w.request_redraw();} return;
                     }
                     if self.modifiers.alt_key() && event.logical_key == Key::Named(NamedKey::ArrowUp) { self.parent_scope(); if let Some(w)=&self.window {w.request_redraw();} return; }
                     if self.modifiers.alt_key() && event.logical_key == Key::Named(NamedKey::Enter) {
-                        if let Some(path)=self.cached.get(self.selected).and_then(|s|self.file_paths.get(s)) { match selio::files::open_system(path) { Ok(())=>el.exit(), Err(e)=>self.error=crate::diagnostic::message("File operation failed", &e) } }
+                        if let Some(path)=self.file_rows.get(self.selected).map(|(path, _)| path) { match selio::files::open_system(path) { Ok(())=>el.exit(), Err(e)=>self.error=crate::diagnostic::message("File operation failed", &e) } }
                         if let Some(w)=&self.window {w.request_redraw();} return;
                     }
                 }
                 if (self.modifiers.control_key() || self.modifiers.alt_key())
                     && !event.text.as_ref().is_some_and(|s| accepts_text(self.modifiers, s)) { return; }
                 match event.logical_key {
-                    Key::Named(NamedKey::Escape)=>if self.settings > 0 { self.settings_page(match self.settings { 4 | 5 | 7 | 10 | 12 | 13 => 1, 8 | 9 | 11 => 7, n => n-1 }); } else if self.files || self.passwords { self.menu(); } else { el.exit(); },
+                    Key::Named(NamedKey::Escape)=>if let Page::Settings(page) = self.page { match page.parent() { Page::Settings(parent) => self.settings_page(parent), _ => self.menu() } } else if self.page == Page::Files || self.page == Page::Passwords { self.menu(); } else { el.exit(); },
                     Key::Named(NamedKey::Enter)=>self.activate(el),
                     Key::Named(NamedKey::ArrowUp)=>self.selected=self.selected.saturating_sub(1),
                     Key::Named(NamedKey::ArrowDown)=>self.selected=self.selected.saturating_add(1),
@@ -242,7 +266,7 @@ pub fn open(passwords:bool, files:Option<PathBuf>)->io::Result<()> {
     let paths=["/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf","/usr/share/fonts/TTF/DejaVuSans.ttf","/usr/share/fonts/dejavu-sans-fonts/DejaVuSans.ttf","C:/Windows/Fonts/segoeui.ttf"];
     let bytes=std::env::var_os("SELIO_FONT").and_then(|p|std::fs::read(p).ok()).or_else(||paths.iter().find_map(|p|std::fs::read(p).ok())).ok_or_else(||io::Error::other("Set SELIO_FONT to a local TrueType font"))?;
     let font=Font::from_bytes(bytes,FontSettings::default()).map_err(io::Error::other)?;
-    let mut picker=Picker{window:None,surface:None,font,fatal_error:None,manager:None,password_list:None,default_editor:"System default".into(),copy_result:None,entries:vec!["Passwords".into(), "Files".into(), "Set".into()],query:String::new(),selected:0,offset:0,mouse:(0.0,0.0),error:String::new(),passwords:false,settings:0,editors:Default::default(),files:false,file_root:None,saved_files:None,modifiers:ModifiersState::empty(),focused:false,help:false,search:None,generation:0,busy:false,count:0,cached:Vec::new(),file_paths:Default::default(),file_kinds:Default::default()};
+    let mut picker=Picker{window:None,surface:None,font,fatal_error:None,manager:None,password_list:None,default_editor:"System default".into(),copy_result:None,entries:vec!["Passwords".into(), "Files".into(), "Set".into()],query:String::new(),selected:0,offset:0,mouse:(0.0,0.0),error:String::new(),page:Page::Menu,editors:Default::default(),file_root:None,saved_files:None,modifiers:ModifiersState::empty(),focused:false,help:false,search:None,generation:0,search_busy:false,count:0,cached:Vec::new(),file_rows:Vec::new()};
     picker.refresh();
     if passwords {picker.load();}
     if let Some(root) = files {picker.load_files(root);}
@@ -253,6 +277,18 @@ pub fn open(passwords:bool, files:Option<PathBuf>)->io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn settings_navigation() {
+        use SettingsPage::*;
+        assert_eq!(Root.parent(), Page::Menu);
+        assert_eq!(ManualEditor.parent(), Page::Settings(Editor));
+        for page in [AddExclusion, RemoveExclusion, CurrentExclusions] {
+            assert_eq!(page.parent(), Page::Settings(Exclusions));
+        }
+        for page in [Editor, HiddenFiles, HiddenDirectories, Exclusions, UseExclusions, PasswordManager, RestoreDefaults] {
+            assert_eq!(page.parent(), Page::Settings(Root));
+        }
+    }
     #[test]
     fn text_modifiers() {
         assert!(accepts_text(ModifiersState::empty(), "7"));

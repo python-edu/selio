@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Replace duplicate file metadata maps with row-indexed metadata.
+
+- Consolidate background polling into one event-loop scheduling decision; derive password loading state from its worker.
+
+- Replace numeric settings page identifiers with typed navigation and share page reset logic.
+
+- Represent the active GUI page with a single enum instead of independent mode flags.
+
 - Separate GUI settings, presentation and background polling from input routing.
 
 - Reuse complete search matches for narrowing queries; sleep when idle.
