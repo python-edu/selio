@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Separate GUI settings, presentation and background polling from input routing.
+
 - Reuse complete search matches for narrowing queries; sleep when idle.
 - Separate text rendering, remove unused GUI experiment, protect Linux system directories and check executable permissions.
 - Clarify graphical error reporting requirements.
