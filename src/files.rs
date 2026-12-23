@@ -20,10 +20,9 @@ pub fn scan(root: &Path, output: SyncSender<(PathBuf, EntryKind)>) -> io::Result
         for child in children.flatten() {
             let Ok(kind) = child.file_type() else { continue; };
             if kind.is_dir() && exclusions.iter().any(|name| child.file_name() == std::ffi::OsStr::new(name)) { continue; }
-            #[cfg(windows)]
-            let hidden = { use std::os::windows::fs::MetadataExt; child.metadata().map(|m| m.file_attributes() & 2 != 0).unwrap_or(false) };
-            #[cfg(not(windows))]
             let hidden = child.file_name().to_string_lossy().starts_with('.');
+            #[cfg(windows)]
+            let hidden = hidden || { use std::os::windows::fs::MetadataExt; child.metadata().map(|m| m.file_attributes() & 2 != 0).unwrap_or(false) };
             if hidden && !(if kind.is_dir() { hidden_directories } else { hidden_files }) { continue; }
             let path = child.path();
             if kind.is_dir() && system_excluded(&path) { continue; }
@@ -78,6 +77,7 @@ pub fn open(path: &Path) -> io::Result<()> {
     open_system(path)
 }
 
+#[cfg(any(target_os = "linux", test))]
 fn terminal_editor(program: &str) -> bool {
     matches!(Path::new(program).file_name().and_then(|n| n.to_str()),
         Some("nvim" | "vim" | "vi" | "micro" | "nano" | "helix" | "hx" | "fe"))

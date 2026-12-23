@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Scale GUI geometry, text and mouse input using monitor DPI; center the Windows window on its initial monitor.
+
+- Hide dot-prefixed entries on Windows as well as entries with the Hidden attribute; avoid compiling the Linux terminal-editor helper in Windows release builds.
+
 - Replace duplicate file metadata maps with row-indexed metadata.
 
 - Consolidate background polling into one event-loop scheduling decision; derive password loading state from its worker.
@@ -57,3 +61,5 @@
 - Unify native clipboard handling for paths and passwords; Linux runtime verification pending.
 
 - Cancel background password listing on picker exit; terminate and reap the Gopass listing process.
+
+- Windows: per-user installation, Start menu shortcut and Alt+P password picker listener.

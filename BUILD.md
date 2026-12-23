@@ -25,3 +25,13 @@ ln -sfn ~/selio/target/release/selio ~/.local/bin/selio
 Subsequent `cargo build --release` builds update the linked executable.
 
 Run `selio files [DIRECTORY]` to search a directory (home by default). Hidden entries and symlinks are skipped. Opening is enabled after discovery finishes.
+
+### Windows user installation
+
+Close Selio, run `cargo build --release`, then run
+`powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1`.
+The installer copies both executables into `%LOCALAPPDATA%\Programs\Selio`,
+creates a Start menu shortcut and starts a per-user hotkey listener (also at login).
+Alt+P opens the password picker. A registration conflict is reported in a dialog.
+Run `powershell -NoProfile -ExecutionPolicy Bypass -File .\uninstall.ps1`
+with Selio closed to remove the executables and shortcuts without deleting settings or passwords.

@@ -123,7 +123,7 @@ impl Picker {
             self.cached = rows.into_iter().map(|(_,s)| s.clone()).collect();
         }
     }
-    fn visible(&self) -> usize { self.window.as_ref().map(|w| (w.inner_size().height.saturating_sub(116 + HEADER_EXTRA as u32)/26).max(1) as usize).unwrap_or(1) }
+    fn visible(&self) -> usize { self.window.as_ref().map(|w| ((w.inner_size().height as usize).saturating_sub(((116 + HEADER_EXTRA) as f64 * w.scale_factor()).round() as usize) / (26.0 * w.scale_factor()).round().max(1.0) as usize).max(1)).unwrap_or(1) }
     fn adjust(&mut self) {
         self.selected = self.selected.min(self.cached.len().saturating_sub(1));
         if self.selected < self.offset { self.offset = self.selected; }
@@ -189,6 +189,16 @@ impl ApplicationHandler for Picker {
                 attributes.with_x11_window_type(vec![WindowType::Dialog])
             };
             let window = Rc::new(el.create_window(attributes).map_err(|e| e.to_string())?);
+            #[cfg(target_os = "windows")]
+            if let Some(monitor) = window.current_monitor().or_else(|| el.primary_monitor()) {
+                let origin = monitor.position();
+                let screen = monitor.size();
+                let size = window.outer_size();
+                window.set_outer_position(winit::dpi::PhysicalPosition::new(
+                    origin.x + screen.width.saturating_sub(size.width) as i32 / 2,
+                    origin.y + screen.height.saturating_sub(size.height) as i32 / 2,
+                ));
+            }
             let context=softbuffer::Context::new(window.clone()).map_err(|e|e.to_string())?;
             let surface=softbuffer::Surface::new(&context,window.clone()).map_err(|e|e.to_string())?;
             Ok((window,surface))
@@ -254,9 +264,11 @@ impl ApplicationHandler for Picker {
             },
             WindowEvent::CursorMoved{position,..}=>{self.mouse=(position.x,position.y);return;},
             WindowEvent::MouseInput{state:ElementState::Pressed,button:MouseButton::Left,..}=>{
-                if !self.help && self.mouse.1>=ROW_TOP as f64 {let row=((self.mouse.1-ROW_TOP as f64)/26.0) as usize; if row<self.visible() && row+self.offset<self.cached.len(){self.selected=row+self.offset;self.activate(el);}}
+                let scale = self.window.as_ref().map_or(1.0, |w| w.scale_factor());
+                let top = (ROW_TOP as f64 * scale).round();
+                if !self.help && self.mouse.1>=top {let row=((self.mouse.1-top)/(26.0 * scale).round().max(1.0)) as usize; if row<self.visible() && row+self.offset<self.cached.len(){self.selected=row+self.offset;self.activate(el);}}
             },
-            WindowEvent::MouseWheel{delta,..}=>{if self.help {return;} let y=match delta{MouseScrollDelta::LineDelta(_,y)=>y as f64,MouseScrollDelta::PixelDelta(p)=>p.y/26.0};if y>0.0{self.selected=self.selected.saturating_sub(y.ceil() as usize);}else{self.selected=self.selected.saturating_add((-y).ceil() as usize);}},
+            WindowEvent::MouseWheel{delta,..}=>{if self.help {return;} let y=match delta{MouseScrollDelta::LineDelta(_,y)=>y as f64,MouseScrollDelta::PixelDelta(p)=>p.y/(26.0 * self.window.as_ref().map_or(1.0, |w| w.scale_factor())).round().max(1.0)};if y>0.0{self.selected=self.selected.saturating_sub(y.ceil() as usize);}else{self.selected=self.selected.saturating_add((-y).ceil() as usize);}},
             _=>{}
         }
         if let Some(w)=&self.window {w.request_redraw();}

@@ -29,6 +29,8 @@ Implement and test search core first. Then implement read-only Pass listing and 
 
 ## Desktop GUI
 
+GUI layout uses logical dimensions converted to physical pixels using the current window scale factor. Fonts are rasterized at the scaled size. Windows centers the initial window on its monitor; Linux window placement remains managed by the window manager.
+
 The selected desktop renderer uses winit, softbuffer and fontdue in `src/gui.rs` and `src/gui/`. It does not require OpenGL. The eframe experiment was removed after Linux measurements showed lower memory use, binary size and dependency count with software rendering. Android may use a separate frontend; compatibility is not yet verified. The picker holds identifiers only. A cancellable worker decrypts and passes the first line through a private pipe to a native clipboard owner.
 
 Password listing uses a background thread and a one-shot channel. The GUI polls while loading; leaving the password picker signals cancellation and joins its worker. Pass traversal checks cancellation between entries; Gopass listing polls its child every 25 ms and terminates its process group on cancellation. A separate pipe reader drains stdout. Filesystem calls can still delay cancellation. The editor settings label reports the desktop text/plain association, while opening still uses the existing per-file system association.
