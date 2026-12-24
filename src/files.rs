@@ -1,6 +1,22 @@
 //! Read-only file discovery. Never follows directory symlinks.
 use std::{io, path::{Path, PathBuf}, sync::mpsc::SyncSender};
 
+#[cfg(any(windows, test))]
+fn drive_roots(mask: u32) -> Vec<String> {
+    (0u8..26).filter(|&i| mask & (1u32 << i) != 0)
+        .map(|i| format!("{}:\\", (b'A' + i) as char)).collect()
+}
+
+#[cfg(windows)]
+pub fn logical_drives() -> io::Result<Vec<String>> {
+    #[link(name = "kernel32")]
+    extern "system" { fn GetLogicalDrives() -> u32; }
+    // Windows supplies the assigned drive letters, including mapped drives.
+    let mask = unsafe { GetLogicalDrives() };
+    if mask == 0 { return Err(io::Error::last_os_error()); }
+    Ok(drive_roots(mask))
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum EntryKind { File, Directory, Link, BrokenLink }
 
@@ -145,6 +161,13 @@ pub fn copy_path(path: &Path) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn windows_drive_roots() {
+        assert_eq!(drive_roots((1 << 2) | (1 << 3) | (1 << 22) | (1 << 25)),
+            ["C:\\", "D:\\", "W:\\", "Z:\\"]);
+        assert!(drive_roots(0).is_empty());
+        assert!(drive_roots(1 << 26).is_empty());
+    }
     #[test]
     fn terminal_editor_detection() {
         assert!(terminal_editor("/usr/bin/nvim"));

@@ -41,7 +41,11 @@ fn run(root: PathBuf, state: State) {
     let (tx, rx) = mpsc::sync_channel(256);
     let (err_tx, err_rx) = mpsc::channel();
     let scan_root = root.clone();
-    thread::spawn(move || { if let Err(e) = crate::files::scan(&scan_root, tx) { let _ = err_tx.send(e.to_string()); } });
+    thread::spawn(move || {
+        // Keep the channel open until any root error has been published.
+        if let Err(e) = crate::files::scan(&scan_root, tx.clone()) { let _ = err_tx.send(e.to_string()); }
+        drop(tx);
+    });
     let mut entries = Vec::<(PathBuf, EntryKind)>::new();
     let mut heap = BinaryHeap::<Hit>::new();
     let (mut generation, mut cursor, mut count) = (u64::MAX, 0, 0);
@@ -108,6 +112,22 @@ mod tests {
         assert!(narrows("alpha nested", "nested alpha2"));
         assert!(!narrows("python", "py"));
         assert!(!narrows("alpha nested", "alpha"));
+    }
+    #[test]
+    fn unavailable_root_reports_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let search = Search::start(dir.path().join("missing"));
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            if let Some(s) = search.take() { if !s.busy {
+                assert!(!s.error.is_empty());
+                assert_eq!(s.count, 0);
+                assert!(s.rows.is_empty());
+                break;
+            } }
+            assert!(Instant::now() < deadline);
+            thread::sleep(Duration::from_millis(20));
+        }
     }
     #[test]
     fn background_query_changes() {

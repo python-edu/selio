@@ -19,7 +19,7 @@ const HEADER_EXTRA: usize = 14;
 const ROW_TOP: usize = 74 + HEADER_EXTRA;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Page { Menu, Files, Passwords, Settings(SettingsPage), #[cfg(feature = "password-edit")] Manage }
+enum Page { Menu, Files, #[cfg(windows)] Drives, Passwords, Settings(SettingsPage), #[cfg(feature = "password-edit")] Manage }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum SettingsPage {
@@ -120,7 +120,12 @@ impl Picker {
         self.search = Some(selio::file_search::Search::start(root));
     }
     fn parent_scope(&mut self) {
-        if let Some(parent) = self.file_root.as_ref().and_then(|p| p.parent()).map(|p| p.to_path_buf()) { self.load_files(parent); }
+        if let Some(parent) = self.file_root.as_ref().and_then(|p| p.parent()).map(|p| p.to_path_buf()) {
+            self.load_files(parent);
+        } else {
+            #[cfg(windows)]
+            self.show_drives();
+        }
     }
     fn refresh(&mut self) {
         if let Some(search) = &self.search {
@@ -158,10 +163,29 @@ impl Picker {
         self.entries = menu_entries();
         self.refresh();
     }
+    #[cfg(windows)]
+    fn show_drives(&mut self) {
+        let entries = match selio::files::logical_drives() {
+            Ok(entries) => entries,
+            Err(e) => { self.error = crate::diagnostic::message("Drive listing failed", &e); return; }
+        };
+        if self.page == Page::Files {
+            self.saved_files = self.file_root.clone().map(|root| (root, self.query.clone()));
+        }
+        self.search = None;
+        self.search_busy = false; self.count = 0;
+        self.file_rows.clear();
+        self.reset_page(Page::Drives);
+        self.entries = entries;
+        self.refresh();
+    }
     fn resume_files(&mut self) {
         if let Some((root, query)) = self.saved_files.take() {
             self.load_files(root); self.query = query; self.refresh();
         } else {
+            #[cfg(windows)]
+            self.show_drives();
+            #[cfg(not(windows))]
             match std::env::current_dir() { Ok(root) => self.load_files(root), Err(e) => self.error = crate::diagnostic::message("Operation failed", &e) }
         }
     }
@@ -176,6 +200,12 @@ impl Picker {
             return;
         }
         let Some(entry) = self.cached.get(self.selected).cloned() else { return; };
+        #[cfg(windows)]
+        if self.page == Page::Drives {
+            self.saved_files = None;
+            self.load_files(PathBuf::from(entry));
+            return;
+        }
         if self.page == Page::Files {
             if let Some(path) = self.file_rows.get(self.selected).map(|(path, _)| path.clone()) {
                 if path.is_dir() { self.load_files(path); return; }
@@ -296,6 +326,11 @@ impl ApplicationHandler for Picker {
                     return;
                 }
                 if self.page == Page::Files {
+                    #[cfg(windows)]
+                    if self.modifiers == ModifiersState::CONTROL && matches!(&event.logical_key, Key::Character(c) if c.eq_ignore_ascii_case("d")) {
+                        if !event.repeat { self.show_drives(); }
+                        if let Some(w)=&self.window {w.request_redraw();} return;
+                    }
                     if self.modifiers.control_key() && !self.modifiers.alt_key() && matches!(&event.logical_key, Key::Character(c) if c.eq_ignore_ascii_case("c")) {
                         if let Some(path)=self.file_rows.get(self.selected).map(|(path, _)| path) { match selio::files::copy_path(path) { Ok(())=>el.exit(), Err(e)=>self.error=crate::diagnostic::message("File operation failed", &e) } }
                         if let Some(w)=&self.window {w.request_redraw();} return;
@@ -312,6 +347,11 @@ impl ApplicationHandler for Picker {
                     Key::Named(NamedKey::Escape)=>{
                         #[cfg(feature = "password-edit")]
                         if self.page == Page::Manage { self.manage_back(); if let Some(w)=&self.window {w.request_redraw();} return; }
+                        #[cfg(windows)]
+                        if self.page == Page::Drives {
+                            if self.saved_files.is_some() { self.resume_files(); } else { self.menu(); }
+                            if let Some(w)=&self.window {w.request_redraw();} return;
+                        }
                         if let Page::Settings(page) = self.page { match page.parent() { Page::Settings(parent) => self.settings_page(parent), _ => self.menu() } } else if self.page == Page::Files || self.page == Page::Passwords { self.menu(); } else { el.exit(); }
                     },
                     Key::Named(NamedKey::Enter)=>self.activate(el),

@@ -41,6 +41,8 @@ Volume, Wi-Fi, Bluetooth, clipboard history and window switching are deferred.
 
 Whitespace-separated terms use AND matching across the full candidate path, in any order. Rank by the weakest matching term: exact match, prefix, word-boundary substring, inside-word substring. Highlight all matching fragments. Natural numeric sorting; deterministic ties. Configurable case sensitivity and optional fuzzy matching. Responsive, cancellable file search in configured roots, with exclusions. Never follow directory symlink cycles. Reuse all previous matches when a query narrows, including matches outside the visible result limit; include newly discovered entries and fall back to a full search when necessary. Idle search workers must sleep. Linux virtual system directories are excluded independently of user exclusions.
 
+Windows file search must support all drive letters assigned to the current session, including mapped network drives and removable media. Enumerate drives without scanning them; scan only the selected scope. Allow changing drives from any file scope and report inaccessible roots in the GUI. Linux navigation remains unchanged.
+
 ## Configuration
 
 One schema and one TOML configuration per installation: built-in defaults, generated commented configuration for manual editing, and interactive selection of supported values. Interactive edits preserve unrelated settings and comments. Validate changes, apply immediately where possible, support per-setting and full reset. Report settings requiring restart.

@@ -45,7 +45,7 @@ impl Picker {
             field.draw(&mut buf, w, h, font, &self.error);
             return buf.present().map_err(|e| e.to_string());
         }
-        let hint = if self.help { "F1: Close help" } else { "F1: Help" };
+        let hint = if self.help { "F1: Close help" } else if cfg!(windows) && self.page == Page::Files { "Ctrl+D: Drives | F1: Help" } else { "F1: Help" };
         let hint_x = w.saturating_sub(text_width(font, hint) + px(20));
         if self.help {
             header_text(&mut buf,w,h,font,px(20),"Help",0xc5ad78);
@@ -53,7 +53,9 @@ impl Picker {
             if h >= px(48) { buf[px(46)*w..px(48)*w].fill(0x494c50); }
             let mut lines = vec![("Up / Down", "Select result"), ("Backspace / Delete", "Erase last character"), ("Typing", "Search / enter text"), ("Esc", "Back / close"), ("Ctrl+Q", "Quit Selio"), ("F1", "Toggle help")];
             if self.page == Page::Files {
-                lines.extend([("Enter", "Open file / enter directory"), ("Alt+Enter", "Open with system application"), ("Alt+Up", "Parent directory"), ("Ctrl+C", "Copy full path and close"), ("F / D", "File / directory"), ("L / !", "Symbolic link / broken link")]);
+                lines.extend([("Enter", "Open file / enter directory"), ("Alt+Enter", "Open with system application"), ("Alt+Up", if cfg!(windows) { "Parent directory / drive list" } else { "Parent directory" }), ("Ctrl+C", "Copy full path and close"), ("F / D", "File / directory"), ("L / !", "Symbolic link / broken link")]);
+                #[cfg(windows)]
+                lines.push(("Ctrl+D", "Choose drive"));
             } else if self.page == Page::Passwords {
                 lines.push(("Enter", "Copy password and close"));
             } else if self.page != Page::Settings(CurrentExclusions) {
@@ -73,7 +75,7 @@ impl Picker {
         let scope = self.file_root.as_ref().map(|p| format!("Scope: {}", p.display())).unwrap_or_default();
         #[cfg(feature = "password-edit")]
         let manage_heading = self.management.heading();
-        let heading = if self.page == Page::Files {&scope} else if self.page == Page::Passwords {"Passwords"} else {match self.page {#[cfg(feature = "password-edit")] Page::Manage => &manage_heading,Page::Settings(Root) =>"Set",Page::Settings(Editor) =>"Set / Editor",Page::Settings(ManualEditor) =>"Set / Editor / Manual",Page::Settings(HiddenFiles) =>"Set / Hidden files",Page::Settings(HiddenDirectories) =>"Set / Hidden directories",Page::Settings(Exclusions) =>"Set / Excluded directories",Page::Settings(AddExclusion) =>"Set / Exclusions / Add",Page::Settings(RemoveExclusion) =>"Set / Exclusions / Remove",Page::Settings(UseExclusions) =>"Set / Use exclusions",Page::Settings(CurrentExclusions) =>"Set / Current exclusions",Page::Settings(PasswordManager) =>"Set / Password manager",Page::Settings(RestoreDefaults) =>"Set / Restore all defaults",_=>"Selio"}};
+        let heading = if self.page == Page::Files {&scope} else if self.page == Page::Passwords {"Passwords"} else {match self.page {#[cfg(windows)] Page::Drives => "Files / Drives",#[cfg(feature = "password-edit")] Page::Manage => &manage_heading,Page::Settings(Root) =>"Set",Page::Settings(Editor) =>"Set / Editor",Page::Settings(ManualEditor) =>"Set / Editor / Manual",Page::Settings(HiddenFiles) =>"Set / Hidden files",Page::Settings(HiddenDirectories) =>"Set / Hidden directories",Page::Settings(Exclusions) =>"Set / Excluded directories",Page::Settings(AddExclusion) =>"Set / Exclusions / Add",Page::Settings(RemoveExclusion) =>"Set / Exclusions / Remove",Page::Settings(UseExclusions) =>"Set / Use exclusions",Page::Settings(CurrentExclusions) =>"Set / Current exclusions",Page::Settings(PasswordManager) =>"Set / Password manager",Page::Settings(RestoreDefaults) =>"Set / Restore all defaults",_=>"Selio"}};
         let split = if self.page == Page::Files { heading.find(": ").map(|i| i+2) } else { heading.rfind(" / ").map(|i| i+3) };
         if let Some(i) = split {
             header_text(&mut buf,w,h,font,px(20),&heading[..i],0xa0a4aa);

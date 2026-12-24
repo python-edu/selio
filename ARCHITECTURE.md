@@ -37,9 +37,11 @@ Password listing uses a background thread and a one-shot channel. The GUI polls 
 
 GUI responsibilities are split without introducing another controller: `gui.rs` owns picker state and input routing, `gui/settings.rs` handles settings pages and actions, `gui/view.rs` draws the picker, `gui/render.rs` provides text rasterization, and `gui/background.rs` polls background operations.
 
-The active picker page is represented by one `Page` enum (menu, files, passwords or settings), rather than independent mode flags. Settings use a dedicated `SettingsPage` enum with explicit parent navigation. All page transitions share the query, selection, entry and error reset logic.
+The active picker page is represented by one `Page` enum (including the Windows-only drive list), rather than independent mode flags. Settings use a dedicated `SettingsPage` enum with explicit parent navigation. All page transitions share the query, selection, entry and error reset logic.
 
 Background polling sets the event-loop schedule once per cycle: 50 ms while a search, password listing, password copy or field operation is pending, otherwise idle. Password listing state is derived from worker presence; only file search retains a snapshot busy flag.
+
+On Windows, the drive list uses GetLogicalDrives through the file adapter without new dependencies or filesystem traversal. Selecting a drive starts the existing background search at its absolute root. Leaving a scope cancels its search; Escape from the drive list restores the previous scope and query. The scan worker keeps its result channel open until any root error is sent, so a failed scan cannot silently become idle.
 
 File result metadata is stored in row order alongside the displayed labels. Both vectors are replaced together from each search snapshot; opening, copying and drawing use the same row index instead of label-keyed maps.
 

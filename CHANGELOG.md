@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Windows: list assigned drive letters in Files and allow switching drives with Ctrl+D or Alt+Up at a drive root, including mapped network drives. Report root scan errors reliably in the GUI.
+
 ## 0.2.0
 
 - Add native binary packages for both feature variants, SSH publication with checksums and a release manifest, and document the verified i3 shortcut.
