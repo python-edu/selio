@@ -26,7 +26,7 @@ Check for an existing binding, then run `i3 -C -c ~/.config/i3/config && i3-msg 
 
 ### File search
 
-On Windows, choose Files in the main menu to list assigned drive letters (including mapped network drives). Select a drive with Enter or a click; only that drive is searched. Ctrl+D returns to the drive list from any directory; Alt+Up does the same at a drive root. Escape from the drive list returns to the previous scope and query, or to the main menu on first entry. On Linux, Files continues to start in the working directory. Returning to Files within the same session restores the previous scope.
+Files starts in the working directory on both platforms. On Windows, click the drive icon in the top-right corner of Files (or press Ctrl+D) from any directory to list assigned drive letters, including mapped network drives. Select a drive with Enter or a click; only that drive is searched. Escape from the drive list restores the previous scope and query. Alt+Up navigates to the parent directory as before. Returning to Files within the same session restores the previous scope.
 
 ### Password manager
 

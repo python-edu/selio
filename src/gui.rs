@@ -120,12 +120,7 @@ impl Picker {
         self.search = Some(selio::file_search::Search::start(root));
     }
     fn parent_scope(&mut self) {
-        if let Some(parent) = self.file_root.as_ref().and_then(|p| p.parent()).map(|p| p.to_path_buf()) {
-            self.load_files(parent);
-        } else {
-            #[cfg(windows)]
-            self.show_drives();
-        }
+        if let Some(parent) = self.file_root.as_ref().and_then(|p| p.parent()).map(|p| p.to_path_buf()) { self.load_files(parent); }
     }
     fn refresh(&mut self) {
         if let Some(search) = &self.search {
@@ -183,9 +178,6 @@ impl Picker {
         if let Some((root, query)) = self.saved_files.take() {
             self.load_files(root); self.query = query; self.refresh();
         } else {
-            #[cfg(windows)]
-            self.show_drives();
-            #[cfg(not(windows))]
             match std::env::current_dir() { Ok(root) => self.load_files(root), Err(e) => self.error = crate::diagnostic::message("Operation failed", &e) }
         }
     }
@@ -364,6 +356,17 @@ impl ApplicationHandler for Picker {
             WindowEvent::CursorMoved{position,..}=>{self.mouse=(position.x,position.y);return;},
             WindowEvent::MouseInput{state:ElementState::Pressed,button:MouseButton::Left,..}=>{
                 let scale = self.window.as_ref().map_or(1.0, |w| w.scale_factor() * self.gui_scale);
+                #[cfg(windows)]
+                if !self.help && self.page == Page::Files {
+                    if let Some(w) = &self.window {
+                        let (x, y) = drive_button_bounds(w.inner_size().width as usize, scale);
+                        if x.contains(&(self.mouse.0 as usize)) && y.contains(&(self.mouse.1 as usize)) {
+                            self.show_drives();
+                            if let Some(w) = &self.window { w.request_redraw(); }
+                            return;
+                        }
+                    }
+                }
                 let top = (ROW_TOP as f64 * scale).round();
                 if !self.help && self.mouse.1>=top {let row=((self.mouse.1-top)/(26.0 * scale).round().max(1.0)) as usize; if row<self.visible() && row+self.offset<self.cached.len(){self.selected=row+self.offset;self.activate(el);}}
             },
@@ -373,6 +376,13 @@ impl ApplicationHandler for Picker {
         if let Some(w)=&self.window {w.request_redraw();}
     }
 }
+// Physical coordinates shared by drawing and mouse input.
+#[cfg(any(windows, test))]
+fn drive_button_bounds(width: usize, scale: f64) -> (std::ops::Range<usize>, std::ops::Range<usize>) {
+    let px = |n: f64| (n * scale).round() as usize;
+    (width.saturating_sub(px(56.0))..width.saturating_sub(px(20.0)), px(7.0)..px(39.0))
+}
+
 fn menu_entries() -> Vec<String> {
     vec!["Passwords".into(), "Files".into(), #[cfg(feature = "password-edit")] "Manage passwords".into(), "Set".into()]
 }
@@ -395,6 +405,15 @@ pub fn open(passwords:bool, files:Option<PathBuf>)->io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn drive_button_geometry() {
+        assert_eq!(drive_button_bounds(720, 1.0), (664..700, 7..39));
+        assert_eq!(drive_button_bounds(900, 1.25), (830..875, 9..49));
+        assert_eq!(drive_button_bounds(1440, 2.0), (1328..1400, 14..78));
+        let (x, y) = drive_button_bounds(720, 1.0);
+        assert!(x.contains(&682) && y.contains(&23));
+        assert!(!x.contains(&700) && !y.contains(&39));
+    }
     #[test]
     fn main_menu_order() {
         assert_eq!(menu_entries(), vec!["Passwords", "Files", #[cfg(feature = "password-edit")] "Manage passwords", "Set"]);

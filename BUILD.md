@@ -17,7 +17,7 @@ The desktop GUI uses software rendering with X11/Wayland support. Run `selio` fo
 
 For local development, test with `./target/release/selio` (Windows: `.\target\release\selio.exe`). Keep the installed executable separate from development builds.
 
-Run `selio files [DIRECTORY]` to search a directory. On Windows, the Files menu begins with drive selection; Ctrl+D and Alt+Up at a drive root reopen that list. Verify switching between C: and another local drive or mapped network drive (e.g. W:), typing a drive letter to filter, Escape restoring the prior query, and GUI errors for an inaccessible assigned drive. Check that opening and copying paths work on the selected drive. On Linux, verify that Files still starts in the working directory and Alt+Up still navigates to the parent.
+Run `selio files [DIRECTORY]` to search a directory. On Windows, Files starts in the working directory as on Linux. Click the drive icon at the right of the scope header or press Ctrl+D to open the drive list. Verify the icon in nested directories, during file scanning, at different DPI scales and with long scope paths. Verify switching between C: and another local drive or mapped network drive (e.g. W:), typing a drive letter to filter, Escape restoring the prior query, and GUI errors for an inaccessible assigned drive. Check that opening and copying paths work on the selected drive. On Linux, verify that Files still starts in the working directory and Alt+Up still navigates to the parent.
 
 ## User installation (v0.2.0)
 

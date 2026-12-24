@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Windows: list assigned drive letters in Files and allow switching drives with Ctrl+D or Alt+Up at a drive root, including mapped network drives. Report root scan errors reliably in the GUI.
+- Windows: preserve the default Files start scope and allow switching drives via the header drive icon or Ctrl+D, including mapped network drives. Report root scan errors reliably in the GUI.
 
 ## 0.2.0
 

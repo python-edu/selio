@@ -45,17 +45,18 @@ impl Picker {
             field.draw(&mut buf, w, h, font, &self.error);
             return buf.present().map_err(|e| e.to_string());
         }
-        let hint = if self.help { "F1: Close help" } else if cfg!(windows) && self.page == Page::Files { "Ctrl+D: Drives | F1: Help" } else { "F1: Help" };
-        let hint_x = w.saturating_sub(text_width(font, hint) + px(20));
+        let drive_button = cfg!(windows) && self.page == Page::Files && !self.help;
+        let hint = if self.help { "F1: Close help" } else { "F1: Help" };
+        let hint_x = w.saturating_sub(text_width(font, hint) + px(if drive_button { 68 } else { 20 }));
         if self.help {
             header_text(&mut buf,w,h,font,px(20),"Help",0xc5ad78);
             text(&mut buf,w,h,font,hint_x,px(31),hint,0xaaaaaa);
             if h >= px(48) { buf[px(46)*w..px(48)*w].fill(0x494c50); }
             let mut lines = vec![("Up / Down", "Select result"), ("Backspace / Delete", "Erase last character"), ("Typing", "Search / enter text"), ("Esc", "Back / close"), ("Ctrl+Q", "Quit Selio"), ("F1", "Toggle help")];
             if self.page == Page::Files {
-                lines.extend([("Enter", "Open file / enter directory"), ("Alt+Enter", "Open with system application"), ("Alt+Up", if cfg!(windows) { "Parent directory / drive list" } else { "Parent directory" }), ("Ctrl+C", "Copy full path and close"), ("F / D", "File / directory"), ("L / !", "Symbolic link / broken link")]);
+                lines.extend([("Enter", "Open file / enter directory"), ("Alt+Enter", "Open with system application"), ("Alt+Up", "Parent directory"), ("Ctrl+C", "Copy full path and close"), ("F / D", "File / directory"), ("L / !", "Symbolic link / broken link")]);
                 #[cfg(windows)]
-                lines.push(("Ctrl+D", "Choose drive"));
+                lines.push(("Ctrl+D / drive icon", "Choose drive"));
             } else if self.page == Page::Passwords {
                 lines.push(("Enter", "Copy password and close"));
             } else if self.page != Page::Settings(CurrentExclusions) {
@@ -83,6 +84,26 @@ impl Picker {
         } else { header_text(&mut buf,w,h,font,px(20),heading,0xc5ad78); }
         for y in 0..px(46).min(h) { buf[y*w+hint_x.saturating_sub(px(8))..(y+1)*w].fill(0x202124); }
         text(&mut buf,w,h,font,hint_x,px(31),hint,0xaaaaaa);
+        #[cfg(windows)]
+        if drive_button {
+            let (xs, ys) = super::drive_button_bounds(w, scale);
+            // Draw a drive with an outlined case and two indicator lights.
+            for y in ys.clone().take_while(|&y| y < h) {
+                for x in xs.clone() {
+                    let dx = (x - xs.start) as f64 / scale;
+                    let dy = (y - ys.start) as f64 / scale;
+                    let left = if dy < 16.0 { 12.0 - (dy - 8.0) * 0.5 } else { 8.0 };
+                    let edge = (8.0..=24.0).contains(&dy)
+                        && ((dx-left).abs() <= 0.9 || (dx-(36.0-left)).abs() <= 0.9);
+                    let top = (dy-8.0).abs() <= 0.9 && (12.0..=24.0).contains(&dx);
+                    let line = ((dy-16.0).abs() <= 0.9 || (dy-24.0).abs() <= 0.9)
+                        && (8.0..=28.0).contains(&dx);
+                    let lights = (dy-20.0).abs() <= 1.0
+                        && ((dx-21.0).abs() <= 1.0 || (dx-25.0).abs() <= 1.0);
+                    buf[y*w+x] = if edge || top || line || lights { 0xd0d3d6 } else { 0x2b2e33 };
+                }
+            }
+        }
         if h >= px(48) { buf[px(46)*w..px(48)*w].fill(0x494c50); }
         if w > px(40) { for y in px(52)..px(80).min(h) { buf[y*w+px(20)..(y+1)*w-px(20)].fill(0x2b2e33); } }
         let prompt = if self.page == Page::Settings(ManualEditor) {"Command: "} else if self.page == Page::Settings(AddExclusion) {"Name: "} else {"Search: "};
