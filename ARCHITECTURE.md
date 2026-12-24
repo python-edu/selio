@@ -31,7 +31,7 @@ Implement and test search core first. Then implement read-only Pass listing and 
 
 GUI layout uses logical dimensions converted to physical pixels using the current window scale factor. Fonts are rasterized at the scaled size. Windows centers the initial window on its monitor; Linux window placement remains managed by the window manager.
 
-The selected desktop renderer uses winit, softbuffer and fontdue in `src/gui.rs` and `src/gui/`. It does not require OpenGL. The eframe experiment was removed after Linux measurements showed lower memory use, binary size and dependency count with software rendering. Android may use a separate frontend; compatibility is not yet verified. The picker holds identifiers only. A cancellable worker decrypts and passes the first line through a private pipe to a native clipboard owner.
+The selected desktop renderer uses winit, softbuffer and fontdue in `src/gui.rs` and `src/gui/`. It does not require OpenGL. The eframe experiment was removed after Linux measurements showed lower memory use, binary size and dependency count with software rendering. Android may use a separate frontend; compatibility is not yet verified. The search and copy picker holds identifiers only. A cancellable worker decrypts and passes the first line through a private pipe to a native clipboard owner.
 
 Password listing uses a background thread and a one-shot channel. The GUI polls while loading; leaving the password picker signals cancellation and joins its worker. Pass traversal checks cancellation between entries; Gopass listing polls its child every 25 ms and terminates its process group on cancellation. A separate pipe reader drains stdout. Filesystem calls can still delay cancellation. The editor settings label reports the desktop text/plain association, while opening still uses the existing per-file system association.
 
@@ -39,6 +39,26 @@ GUI responsibilities are split without introducing another controller: `gui.rs` 
 
 The active picker page is represented by one `Page` enum (menu, files, passwords or settings), rather than independent mode flags. Settings use a dedicated `SettingsPage` enum with explicit parent navigation. All page transitions share the query, selection, entry and error reset logic.
 
-Background polling sets the event-loop schedule once per cycle: 50 ms while a search, password listing or password copy is pending, otherwise idle. Password listing state is derived from worker presence; only file search retains a snapshot busy flag.
+Background polling sets the event-loop schedule once per cycle: 50 ms while a search, password listing, password copy or field operation is pending, otherwise idle. Password listing state is derived from worker presence; only file search retains a snapshot busy flag.
 
 File result metadata is stored in row order alongside the displayed labels. Both vectors are replaced together from each search snapshot; opening, copying and drawing use the same row index instead of label-keyed maps.
+
+## Optional password management
+
+Build with `cargo build --release --features password-edit` to enable the separate Manage passwords menu. The default build retains search and copy only. Management reads and saves one selected field under `group/subject/field`. The root TOML array `password_fields` supplies the suggested names and order. Other path depths remain available in ordinary search.
+
+Field rows preserve configured order with existing fields first, followed by dimmed missing fields. Unconfigured existing fields follow configured existing fields alphabetically. Filtering does not reorder field rows.
+
+`gui/field.rs` draws a modal editor in the existing window. Its draft and original stay outside the query, list, diagnostics and configuration. Reads can be cancelled. A failed read never falls back to creation. A submitted write finishes before the picker accepts more input.
+
+`pass/edit.rs` uses private pipes for UTF-8 output from show and input to insert. Pass uses multiline stdin even for single lines. Gopass receives piped input without its external-editor option. Only confirmed replacements use force. Selio removes one LF or CRLF record terminator on single-line reads and rejects additional lines. Notes retain the full backend output. Writes send the exact input bytes with no added newline. Provider stderr and write stdout are discarded.
+
+Before inserting, Selio checks for a newly occupied path or re-reads the original for comparison. The check and backend write are separate operations. Avoid concurrent writers. Backend configuration, synchronization and clipboard history remain outside Selio's control. Dropping editor strings does not guarantee memory erasure.
+
+The optional generator core uses the already locked `getrandom` dependency for OS randomness, unbiased index sampling and a Fisher–Yates shuffle. The two-row GUI with graphical checkboxes and a shortcut hint holds temporary options separately from the field editor. Generation replaces only the in-memory editor value; the existing confirmed save path is unchanged.
+
+The main menu filters without ranking or reordering. Generator control order is alphanumeric, brackets, special; the internal configuration indices remain unchanged. The centered shortcut hint uses muted green.
+
+The GUI scale multiplier is loaded once at startup and applied to logical window dimensions, rendering and mouse coordinates in addition to monitor DPI. Invalid values fall back to the platform default and are logged.
+
+Desktop installation builds the selected Cargo feature variant with the lockfile and copies executables into per-user locations. Linux uses a desktop entry and user-configured shortcut; Windows retains the launcher and hotkey listener. No updater or network service is introduced.

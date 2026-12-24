@@ -23,6 +23,15 @@ fn exclusion_template(text: &str) -> io::Result<String> {
     if !doc.contains_key("password_manager") && !result.lines().any(|l| l.trim() == "# password_manager = \"auto\"") {
         result.push_str("\n# Password manager: auto, pass, gopass.\n# password_manager = \"auto\"\n");
     }
+    #[cfg(feature = "password-edit")]
+    let mut result = result.replace("# password_fields = [\"password\", \"user\", \"url\", \"notes\", \"email\"]", "# password_fields = [\"password\", \"user\", \"email\", \"url\", \"token\", \"notes\"]");
+    #[cfg(feature = "password-edit")]
+    if !doc.contains_key("password_fields") && !result.lines().any(|l| l.trim_start().starts_with("# password_fields =")) {
+        result.push_str("\n# Independent password entry names.\n# password_fields = [\"password\", \"user\", \"email\", \"url\", \"token\", \"notes\"]\n");
+    }
+    if !doc.contains_key("gui_scale") && !result.lines().any(|l| l.trim_start().starts_with("# gui_scale =")) {
+        result.push_str("\n# GUI scale multiplier (Linux default 0.85, Windows 1.0). Restart Selio after changing.\n# gui_scale = 1.0\n");
+    }
     Ok(result)
 }
 fn valid_name(name: &str) -> bool {
@@ -100,6 +109,24 @@ fn read() -> io::Result<String> {
 }
 fn parse(text: &str) -> io::Result<toml_edit::DocumentMut> {
     text.parse().map_err(io::Error::other)
+}
+pub fn default_gui_scale() -> f64 { if cfg!(target_os = "linux") { 0.85 } else { 1.0 } }
+fn parse_gui_scale(text: &str) -> io::Result<f64> {
+    let doc = parse(text)?;
+    let Some(value) = doc.get("gui_scale") else { return Ok(default_gui_scale()); };
+    value.as_float().or_else(|| value.as_integer().map(|n| n as f64))
+        .filter(|n| (0.5..=2.0).contains(n))
+        .ok_or_else(|| io::Error::other("gui_scale must be between 0.5 and 2.0"))
+}
+pub fn gui_scale() -> io::Result<f64> { parse_gui_scale(&read()?) }
+#[test]
+fn gui_scale_configuration() {
+    assert_eq!(parse_gui_scale("").unwrap(), default_gui_scale());
+    assert_eq!(parse_gui_scale("gui_scale = 0.85").unwrap(), 0.85);
+    assert_eq!(parse_gui_scale("gui_scale = 1").unwrap(), 1.0);
+    for value in ["0", "3", "nan", "inf", "true"] {
+        assert!(parse_gui_scale(&format!("gui_scale = {value}")).is_err());
+    }
 }
 pub fn editor() -> io::Result<Vec<String>> {
     let doc = parse(&read()?)?;
@@ -265,4 +292,53 @@ pub fn system_editor_label() -> String {
     let name = name.strip_suffix(".desktop").unwrap_or(name);
     if name.is_empty() { "System default (unknown)".into() }
     else { format!("System default ({name})") }
+}
+
+#[cfg(feature = "password-edit")]
+pub fn password_fields() -> io::Result<Vec<String>> {
+    let doc = parse(&read()?)?;
+    let Some(value) = doc.get("password_fields") else {
+        return Ok(["password", "user", "email", "url", "token", "notes"].into_iter().map(str::to_owned).collect());
+    };
+    let mut fields = Vec::new();
+    for value in value.as_array().ok_or_else(|| io::Error::other("Expected password field array"))? {
+        let name = value.as_str().filter(|n| valid_name(n)).ok_or_else(|| io::Error::other("Invalid password field"))?;
+        if !fields.iter().any(|s| s == name) { fields.push(name.to_owned()); }
+    }
+    Ok(fields)
+}
+
+#[cfg(feature = "password-edit")]
+pub fn generator() -> io::Result<crate::generator::Options> {
+    parse_generator(&read()?)
+}
+#[cfg(feature = "password-edit")]
+fn parse_generator(text: &str) -> io::Result<crate::generator::Options> {
+    let doc = parse(text)?;
+    let mut o = crate::generator::Options::default();
+    let invalid = || io::Error::other("Invalid password generator configuration");
+    if let Some(v) = doc.get("generator_length") {
+        o.length = v.as_integer().and_then(|n| usize::try_from(n).ok()).filter(|n| (1..=crate::generator::MAX_LENGTH).contains(n)).ok_or_else(invalid)?;
+    }
+    for (i, key) in ["generator_alphanumeric", "generator_special", "generator_brackets"].iter().enumerate() {
+        if let Some(v) = doc.get(*key) { o.enabled[i] = v.as_bool().ok_or_else(invalid)?; }
+    }
+    for (i, key) in ["generator_lowercase_chars", "generator_uppercase_chars", "generator_digit_chars", "generator_special_chars", "generator_bracket_chars"].iter().enumerate() {
+        if let Some(v) = doc.get(*key) { o.sets[i] = v.as_str().ok_or_else(invalid)?.to_owned(); }
+    }
+    for (key, target) in [("generator_include", &mut o.include), ("generator_exclude", &mut o.exclude)] {
+        if let Some(v) = doc.get(key) { *target = v.as_str().ok_or_else(invalid)?.to_owned(); }
+    }
+    Ok(o)
+}
+
+#[cfg(all(test, feature = "password-edit"))]
+#[test]
+fn generator_configuration() {
+    let o = parse_generator("generator_length = 12\ngenerator_brackets = true\ngenerator_include = 'ą'\n").unwrap();
+    assert_eq!(o.length, 12);
+    assert!(o.enabled[2]);
+    assert_eq!(o.include, "ą");
+    assert!(parse_generator("generator_length = -1").is_err());
+    assert!(parse_generator("generator_special = 1").is_err());
 }

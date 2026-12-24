@@ -1,12 +1,16 @@
 # Selio
 
-Experimental Rust launcher and picker for Linux, Windows and Android.
+Rust launcher and picker for Linux and Windows. Android is planned.
+
+Version 0.2.0. See BUILD.md for per-user installation, optional password editing and manual updates.
 
 Initial focus: existing Pass/Gopass password stores and file search. No macOS support planned for the first release.
 
-This repository is a project bootstrap, not a working launcher yet.
+The desktop launcher supports Linux and Windows. Android is planned.
 
 See REQUIREMENTS.md, ARCHITECTURE.md, BUILD.md and PROJECT_STATUS.md.
+
+The main menu preserves the order Passwords, Files, Manage passwords (when enabled), Set, even when filtered. Set uses a muted red label.
 
 ### Password manager
 
@@ -15,3 +19,43 @@ The selection is saved as `password_manager` in `config.toml` and applies
 when opening Passwords again, including the existing `selio pass` CLI.
 Auto prefers Gopass when installed. Gopass lists its configured stores;
 Selio copies decrypted values through its native clipboard module.
+
+### Manage passwords
+
+Build with `cargo build --release --features password-edit`. Without this feature only search and copy are available for passwords. For Gopass editing, use a version supporting `show --noparsing --unsafe --nofuzzysearch`.
+
+Choose a group, subject and field. Type a new name when there is no match.
+Only saving creates an entry. Suggested fields can be changed at the TOML root.
+
+```toml
+password_fields = ["password", "user", "email", "url", "token", "notes"]
+```
+
+- The `password` field starts masked. Click the eye to toggle visibility. Ctrl+G opens the generator. Graphical checkboxes show enabled groups; click a group to toggle it. Tab / Shift+Tab move between controls, Space toggles a group, Enter replaces the editor value without saving, and Esc returns unchanged.
+- Other fields display plain text. Ctrl+V pastes and Ctrl+A selects all. Enter saves a single line. In `notes`, Enter adds a line and Ctrl+S saves.
+- To overwrite, press Enter again at the prompt. Esc dismisses the prompt or cancels editing. Wait for a submitted save to finish.
+- A failed read or unexpected multiline value blocks editing. Reopen management after an external change. Test writes only in a disposable store.
+
+### Generator configuration
+
+Only alphanumeric characters are enabled by default. Brackets precede special characters in the form. Existing explicit TOML settings still override defaults.
+
+Optional root TOML keys (defaults):
+
+```toml
+generator_length = 20
+generator_alphanumeric = true
+generator_special = false
+generator_brackets = false
+generator_lowercase_chars = "abcdefghijklmnopqrstuvwxyz"
+generator_uppercase_chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+generator_digit_chars = "0123456789"
+generator_special_chars = "!@#$%^&*-_=+;:,.?/|~`'\"\\"
+generator_bracket_chars = "()[]{}<>"
+generator_include = ""
+generator_exclude = ""
+```
+
+Length counts Unicode scalar values (1–1024). Include adds characters to the pool; Exclude takes precedence. Each enabled character class must have an available character and enough length to represent it. Invalid settings are reported in the GUI. NUL and line breaks cannot be generated for a single-line password. Generator settings edited in the form are not persisted.
+
+GUI scale defaults to 0.85 on Linux and 1.0 on Windows. Set `gui_scale = 1.0` in `config.toml` to override (range 0.5–2.0); restart Selio. Monitor DPI scaling still applies.

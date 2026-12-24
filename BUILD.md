@@ -13,7 +13,7 @@ Future CI: native Linux and Windows builds, formatting, Clippy, tests, security 
 
 Local development does not require GitHub. Test the read-only CLI with `cargo run -- pass list` and `cargo run -- pass search QUERY`. Copy only after verifying the selected identifier. Selio handles clipboard expiry; decrypted values pass through memory and private pipes.
 
-The desktop GUI uses software rendering with X11/Wayland support. Run `selio` for the menu or `selio pass` for the password picker. Set SELIO_FONT to a local TrueType font if automatic lookup fails. No fonts are bundled. Android, Windows, DPI, IME and accessibility are not validated. A graphical GPG pinentry may be needed.
+The desktop GUI uses software rendering with X11/Wayland support. Run `selio` for the menu or `selio pass` for the password picker. Set SELIO_FONT to a local TrueType font if automatic lookup fails. No fonts are bundled. Verify the editor separately on both desktops. Android, IME and accessibility remain unverified. A graphical GPG pinentry may be needed.
 
 For local Linux development, link the release binary once:
 
@@ -26,12 +26,38 @@ Subsequent `cargo build --release` builds update the linked executable.
 
 Run `selio files [DIRECTORY]` to search a directory (home by default). Hidden entries and symlinks are skipped. Opening is enabled after discovery finishes.
 
-### Windows user installation
+## User installation (v0.2.0)
 
-Close Selio, run `cargo build --release`, then run
-`powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1`.
-The installer copies both executables into `%LOCALAPPDATA%\Programs\Selio`,
-creates a Start menu shortcut and starts a per-user hotkey listener (also at login).
-Alt+P opens the password picker. A registration conflict is reported in a dialog.
-Run `powershell -NoProfile -ExecutionPolicy Bypass -File .\uninstall.ps1`
-with Selio closed to remove the executables and shortcuts without deleting settings or passwords.
+These are local source installers, not standalone binary packages. Install stable Rust, Cargo and the platform build prerequisites first. Close Selio before installing or uninstalling. The scripts build the selected variant with the committed lockfile; no administrator rights are needed. Re-run the installer to update or switch variants. Configuration and password stores are preserved. No automatic updates yet.
+
+### Linux
+
+```sh
+sh install.sh --password-edit  # or sh install.sh for read-only passwords
+```
+
+Installs a separate executable in `~/.local/bin/selio` (replacing the old development symlink if present) and a desktop menu entry. Ensure `~/.local/bin` is on the desktop session and shell PATH. For Alt+P, configure your desktop/window manager to run `selio pass`. Run `sh uninstall.sh` to remove the installed executable and menu entry. Development builds no longer replace the installed executable; use `./target/release/selio` to test them.
+
+### Windows
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -PasswordEdit
+```
+
+Omit `-PasswordEdit` for read-only passwords. The installer copies both executables into `%LOCALAPPDATA%\Programs\Selio`, creates a Start menu shortcut and starts a per-user hotkey listener (also at login). Alt+P opens the password picker. A registration conflict is reported in a dialog. Run `powershell -NoProfile -ExecutionPolicy Bypass -File .\uninstall.ps1` with Selio closed to uninstall.
+
+### Release checklist
+
+On both systems run `cargo test --locked`, `cargo test --locked --features password-edit` and install each variant in turn. Verify menu, password search/copy, file search, shortcuts, editing/generator in a disposable store, GUI scaling, reinstall and uninstall. Verify configuration and password store preservation. Commit and tag v0.2.0 only after checks pass. Future updates may use a configurable home server or GitHub; authenticate packages before installing them.
+
+## Optional password management
+
+Build with `cargo build --release --features password-edit` to enable the separate Manage passwords menu. The default build retains search and copy only. Management reads and saves one selected field under `group/subject/field`. The root TOML array `password_fields` supplies the suggested names and order. Other path depths remain available in ordinary search.
+
+Run `cargo test` and `cargo test --features password-edit`. For manual checks use isolated disposable Pass and Gopass stores with test keys. Verify the selected backend and store first, especially when using auto.
+
+1. Check that the default build still searches and copies, without Manage passwords.
+2. Cancel a new path and reject an empty save. Check that neither creates files.
+3. Save a dummy password with Unicode, leading and trailing spaces and punctuation. Toggle the eye while typing and pasting. Reopen and verify the exact value independently with the provider.
+4. Cancel the overwrite prompt, then cancel editing. Verify the original. Repeat and confirm a change. Try a failed decryption and a concurrent change before saving.
+5. Round-trip multiline notes with Ctrl+S and check line endings. Check ordinary fields with Enter. Verify errors in the window and absence of test values in logs and process arguments.

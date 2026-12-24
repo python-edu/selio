@@ -30,3 +30,13 @@ Linux: desktop editor label, restore ordering/color and background password list
 - Typed settings navigation and shared page reset implemented; local build and tests pending. Next: consolidate background polling and reduce redundant state.
 
 - Unified background polling and derived password loading state; local compilation and tests pending.
+
+## Desktop password editing
+
+Before the field editor, the user verified 18 default tests and 20 with `password-edit`, navigation, Windows installation and Alt+P. The new editor and provider writes await local compilation and disposable-store checks on Linux and Windows. The generator is a separate follow-up. Installer feature selection and Android remain deferred.
+
+Linux: field editing verified by user (18 default / 25 feature tests, release build and manual save, read, cancellation, Unicode and notes). Ordinary copy still returns the first line of notes. Generator added; local tests and GUI verification pending. Windows editing verification remains pending.
+
+## v0.2.0 release candidate
+
+Linux: user verified 20 default and 31 feature tests, warning-free feature release build, editing, generator and GUI scaling before release packaging. Installer changes and current Windows build still require local verification. Installers build from source and keep the installed binary separate from development builds. Manual updates only; configurable authenticated update sources are future work. Android remains deferred.

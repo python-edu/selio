@@ -4,6 +4,8 @@ pub mod pass;
 pub mod clipboard;
 pub mod files;
 pub mod config;
+#[cfg(feature = "password-edit")]
+pub mod generator;
 pub mod file_search;
 /// Lower ranks are better. Empty queries match every candidate.
 pub fn match_rank(query: &str, candidate: &str, case_sensitive: bool) -> Option<u8> {

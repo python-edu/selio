@@ -1,6 +1,15 @@
+param([switch]$PasswordEdit)
 $ErrorActionPreference = 'Stop'
 $destination = Join-Path $env:LOCALAPPDATA 'Programs\Selio'
 $launcher = Join-Path $destination 'selio-launcher.exe'
+# Always build the selected variant; do not install a stale feature build.
+Push-Location $PSScriptRoot
+try {
+    $cargoArgs = @('build', '--locked', '--release', '--no-default-features')
+    if ($PasswordEdit) { $cargoArgs += @('--features', 'password-edit') }
+    & cargo @cargoArgs
+    if ($LASTEXITCODE -ne 0) { throw 'Selio build failed.' }
+} finally { Pop-Location }
 $source = Join-Path $PSScriptRoot 'target\release'
 foreach ($name in @('selio.exe', 'selio-launcher.exe')) {
     if (-not (Test-Path (Join-Path $source $name))) { throw "Run cargo build --release first: missing $name" }

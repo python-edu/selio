@@ -18,10 +18,14 @@ impl Drop for PasswordList {
 
 impl Picker {
     pub(super) fn busy(&self) -> bool {
+        #[cfg(feature = "password-edit")]
+        if self.field.as_ref().is_some_and(super::field::Field::busy) { return true; }
         self.password_list.is_some() || (self.search.is_some() && self.search_busy)
     }
 
     pub(super) fn poll_background(&mut self, el: &ActiveEventLoop) {
+        #[cfg(feature = "password-edit")]
+        self.poll_field();
         if let Some(receiver) = &self.password_list {
             use std::sync::mpsc::TryRecvError;
             match receiver.receiver.try_recv() {
@@ -29,7 +33,9 @@ impl Picker {
                 result => {
                     self.password_list = None;
                     match result {
-                        Ok(Ok((entries, manager))) => { self.entries = entries; self.manager = Some(manager); }
+                        Ok(Ok((entries, manager))) => { self.entries = entries; self.manager = Some(manager);
+                            #[cfg(feature = "password-edit")]
+                            if self.page == super::Page::Manage { self.management.paths = std::mem::take(&mut self.entries); self.manage_refresh(); } }
                         Ok(Err(e)) => self.error = crate::diagnostic::message("Password list failed", &e),
                         Err(_) => self.error = "Password list worker stopped".into(),
                     }

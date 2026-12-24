@@ -30,7 +30,7 @@ Volume, Wi-Fi, Bluetooth, clipboard history and window switching are deferred.
 
 - Desktop invocation from terminal, application menu, global shortcut or another program.
 - Same graphical interface regardless of invocation; no duplicate visible windows.
-- Searchable main menu and mode-specific search. Global search must not automatically enumerate sensitive sources or scan entire disks.
+- Searchable main menu and mode-specific search. Preserve main menu order: Passwords, Files, optional Manage passwords, Set (muted red), including when filtered. Global search must not automatically enumerate sensitive sources or scan entire disks.
 - Direct mode invocation; keyboard-first desktop operation, mouse support and touch-friendly Android operation.
 - Close after successful actions where appropriate; Escape cancels. No mandatory desktop background process except where platform capabilities require it.
 - Minimal interface, visible selection and highlighted matches; no unnecessary animation.
@@ -47,7 +47,13 @@ One schema and one TOML configuration per installation: built-in defaults, gener
 
 ## Passwords
 
-- Preserve the existing Pass layout: each field is a separate encrypted single-line entry, e.g. `sklep_abc/password.gpg`, `user.gpg`, `email.gpg`, `url.gpg`.
+- Preserve existing Pass entries at all depths for search and copy. Manage independent encrypted entries at `group/subject/field`, e.g. `shops/example/password.gpg`. Only `notes` may contain multiple lines.
+- Optional password management is separate from search and copy. Browse group / subject / field; each field is an independent encrypted file. Create only explicitly selected fields, never empty placeholders.
+- Default field order in TOML: `password`, `user`, `email`, `url`, `token`, `notes`. Existing fields precede missing fields; preserve configured order within each section, then append unconfigured existing fields alphabetically. Show names only; missing fields are dimmed but selectable. Filtering preserves this order.
+- At each hierarchy level, Enter selects the highlighted existing name or accepts a new name when there is no match. Navigation alone never creates directories or encrypted files. Escape cancels without writing.
+- Password editing uses an initially empty input for new entries, with a persistent visibility toggle (eye icon) on the right. Show Ctrl+G on the right of the Password label. Typing and pasting are supported; Enter saves, Escape cancels. Existing values require explicit overwrite confirmation. Use the same editor with the decrypted value for existing fields. Mask password by default, omit placeholders and retain visibility while typing. Other fields use plain text without a generator. Enter inserts a line break in notes and Ctrl+S saves them. Reject empty values. Keep all values out of process arguments, logs and plaintext temporary files.
+- The password generator is implemented in Selio using cryptographically secure system randomness; Pass/Gopass remain responsible for encryption and storage. Ctrl+G opens the generator only from the password editor. Use two rows of controls with graphical checkboxes and a discreet keyboard shortcut hint below; no extra buttons. The controls are length (default 20) and three selectable character groups (alphanumeric, brackets, special); Include and Exclude inputs share the second row. Enter generates into the editor without saving; Escape cancels; Tab navigates controls.
+- Default to ASCII, with only alphanumeric characters enabled by default. The alphanumeric group contains ASCII lowercase, uppercase and digits, with at least one of each when selected. Selected groups must be represented; reject impossible combinations. Character sets, defaults and length are configurable in TOML. Include accepts explicit Unicode characters; Exclude removes characters from the allowed pool. Do not derive character sets from the system locale or normalize entered secrets. Length counts Unicode scalar values, from 1 to 1024. Exclude takes precedence over Include. Reject impossible selections in the GUI.
 - Search groups and individual entries; copy individual values without exposing other fields.
 - Support Pass and Gopass through independent adapters. Do not require migration or re-encryption for initial testing.
 - Two family users have individual GPG keys and passphrases; shared entries encrypted for both recipients. Both desktop users may add, edit and delete. Android uses server-enforced read-only Git credentials and has no mutation actions.
@@ -72,6 +78,10 @@ Stable Rust, minimal dependencies, committed lockfile, pinned toolchain once ver
 
 - Use one native clipboard module for paths, text and passwords, without xclip, xsel or wl-copy.
 - Support X11 and Wayland; report unsupported clipboard access in the GUI or log.
-- Password providers decrypt only. Transfer secrets through private pipes, never command arguments or files.
+- For copy operations, password providers only decrypt and Selio manages the clipboard. Transfer secrets through private pipes, never command arguments or files.
 - Clear copied passwords after 45 seconds if still present; never intentionally clear a different clipboard value.
 - Keep clipboard ownership after the picker closes; release obsolete owners and cancel pending operations.
+
+- Default GUI scale is 0.85 on Linux and 1.0 on Windows; allow a TOML override. Generator shortcut keys are green, descriptions lowercase gray, with separated groups.
+
+- Desktop user installers select the read-only or password-edit build, preserve settings and password stores on reinstall/uninstall, and keep installed binaries separate from development builds. Manual updates initially; future update sources may be a home server or GitHub and must authenticate packages.

@@ -1,5 +1,13 @@
-//! Read-only access to Pass and Gopass stores.
+//! Access to Pass and Gopass stores.
 use std::{fs, io, path::{Path, PathBuf}, process::Command};
+
+#[cfg(feature = "password-edit")]
+mod edit;
+#[cfg(feature = "password-edit")]
+pub fn valid_field_component(name: &str) -> bool {
+    !name.is_empty() && name.trim() == name && !name.starts_with('.')
+        && !name.ends_with('.') && !name.chars().any(|c| c.is_control() || "/\\:*?\"<>|".contains(c))
+}
 
 pub fn store_path() -> io::Result<PathBuf> {
     if let Some(path) = std::env::var_os("PASSWORD_STORE_DIR") {
@@ -45,6 +53,11 @@ fn entries_until(root: &Path, cancel: &impl Fn() -> bool) -> io::Result<Vec<Stri
 
 // Validate only the selected entry, without scanning the entire store.
 fn validate_entry(root: &Path, identifier: &str) -> io::Result<()> {
+    if entry_exists(root, identifier)? { Ok(()) }
+    else { Err(io::Error::new(io::ErrorKind::NotFound, "Unknown entry")) }
+}
+
+fn entry_exists(root: &Path, identifier: &str) -> io::Result<bool> {
     let mut parts = identifier.split('/').peekable();
     let mut path = root.to_path_buf();
     while let Some(part) = parts.next() {
@@ -53,12 +66,16 @@ fn validate_entry(root: &Path, identifier: &str) -> io::Result<()> {
         }
         let last = parts.peek().is_none();
         path.push(if last { format!("{part}.gpg") } else { part.to_owned() });
-        let kind = fs::symlink_metadata(&path)?.file_type();
+        let kind = match fs::symlink_metadata(&path) {
+            Ok(meta) => meta.file_type(),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
+            Err(e) => return Err(e),
+        };
         if (last && !kind.is_file()) || (!last && !kind.is_dir()) {
             return Err(io::Error::new(io::ErrorKind::NotFound, "Unknown entry"));
         }
     }
-    Ok(())
+    Ok(true)
 }
 
 #[derive(Clone, Debug)]
@@ -92,35 +109,8 @@ impl Manager {
             Self::Pass(root) => entries_until(root, cancel),
             Self::Gopass => {
                 let mut command = Command::new("gopass");
-                command.args(["list", "--flat"])
-                    .stdin(std::process::Stdio::null())
-                    .stderr(std::process::Stdio::null())
-                    .stdout(std::process::Stdio::piped());
-                #[cfg(unix)]
-                { use std::os::unix::process::CommandExt; command.process_group(0); }
-                let mut child = command.spawn()?;
-                let mut stdout = child.stdout.take().expect("piped stdout");
-                let reader = std::thread::spawn(move || {
-                    use std::io::Read;
-                    let mut text = String::new();
-                    stdout.read_to_string(&mut text)?;
-                    Ok::<_, io::Error>(text)
-                });
-                let status = loop {
-                    if cancel() {
-                        stop_child(&mut child);
-                        let _ = reader.join();
-                        return Err(io::Error::new(io::ErrorKind::Interrupted, "Cancelled"));
-                    }
-                    match child.try_wait() {
-                        Ok(Some(status)) => break status,
-                        Ok(None) => std::thread::sleep(std::time::Duration::from_millis(25)),
-                        Err(error) => { stop_child(&mut child); let _ = reader.join(); return Err(error); }
-                    }
-                };
-                let text = reader.join().map_err(|_| io::Error::other("Gopass reader stopped"))??;
-                if !status.success() { return Err(io::Error::other("Gopass list failed")); }
-                check_cancel(cancel)?;
+                command.args(["list", "--flat"]);
+                let text = capture(command, cancel)?;
                 let mut names: Vec<_> = text.lines().filter(|s| valid_identifier(s)).map(str::to_owned).collect();
                 names.sort_by(|a,b| crate::natural_cmp(a,b));
                 names.dedup();
@@ -163,6 +153,39 @@ impl Manager {
     }
 
 }
+fn capture(mut command: Command, cancel: &impl Fn() -> bool) -> io::Result<String> {
+    command
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped());
+    #[cfg(unix)]
+    { use std::os::unix::process::CommandExt; command.process_group(0); }
+    let mut child = command.spawn()?;
+    let mut stdout = child.stdout.take().expect("piped stdout");
+    let reader = std::thread::spawn(move || {
+        use std::io::Read;
+        let mut text = String::new();
+        stdout.read_to_string(&mut text)?;
+        Ok::<_, io::Error>(text)
+    });
+    let status = loop {
+        if cancel() {
+            stop_child(&mut child);
+            let _ = reader.join();
+            return Err(io::Error::new(io::ErrorKind::Interrupted, "Cancelled"));
+        }
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) => std::thread::sleep(std::time::Duration::from_millis(25)),
+            Err(error) => { stop_child(&mut child); let _ = reader.join(); return Err(error); }
+        }
+    };
+    let text = reader.join().map_err(|_| io::Error::other("Password reader stopped"))??;
+    if !status.success() { return Err(io::Error::other("Password command failed")); }
+    check_cancel(cancel)?;
+    Ok(text)
+}
+
 pub fn stop_child(child: &mut std::process::Child) {
     if !matches!(child.try_wait(), Ok(Some(_))) {
         #[cfg(unix)]

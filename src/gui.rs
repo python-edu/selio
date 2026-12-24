@@ -7,13 +7,19 @@ mod render;
 mod settings;
 mod view;
 mod background;
+#[cfg(feature = "password-edit")]
+mod management;
+#[cfg(feature = "password-edit")]
+mod field;
+#[cfg(feature = "password-edit")]
+mod generator;
 use background::PasswordList;
 
 const HEADER_EXTRA: usize = 14;
 const ROW_TOP: usize = 74 + HEADER_EXTRA;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Page { Menu, Files, Passwords, Settings(SettingsPage) }
+enum Page { Menu, Files, Passwords, Settings(SettingsPage), #[cfg(feature = "password-edit")] Manage }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum SettingsPage {
@@ -36,9 +42,14 @@ impl SettingsPage {
 }
 
 struct Picker {
+    #[cfg(feature = "password-edit")]
+    management: management::Browser,
+    #[cfg(feature = "password-edit")]
+    field: Option<field::Field>,
     window: Option<Rc<Window>>,
     surface: Option<softbuffer::Surface<Rc<Window>, Rc<Window>>>,
     font: Font,
+    gui_scale: f64,
     fatal_error: Option<String>,
     manager: Option<selio::pass::Manager>,
     password_list: Option<PasswordList>,
@@ -88,8 +99,9 @@ impl Picker {
         self.entries.clear(); self.error.clear();
     }
 
-    fn load(&mut self) {
-        self.reset_page(Page::Passwords);
+    fn load(&mut self) { self.load_passwords(Page::Passwords); }
+    fn load_passwords(&mut self, page: Page) {
+        self.reset_page(page);
         self.manager = None;
         let (sender, receiver) = std::sync::mpsc::channel();
         let cancelled = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -116,14 +128,19 @@ impl Picker {
             self.cached.clear(); self.file_rows.clear(); self.count = 0; self.search_busy = true;
         } else {
             let mut rows: Vec<_> = self.entries.iter().filter_map(|s| selio::match_rank(&self.query, s, false).map(|r| (r,s))).collect();
-            rows.sort_by(|a,b| {
+            #[cfg(feature = "password-edit")]
+            if self.page == Page::Manage && self.management.fields_page() {
+                self.cached = rows.into_iter().map(|(_,s)| s.clone()).collect();
+                return;
+            }
+            if self.page != Page::Menu { rows.sort_by(|a,b| {
                 let restore = |s: &str| self.page == Page::Settings(SettingsPage::Root) && s == "Restore all defaults";
                 restore(a.1).cmp(&restore(b.1)).then_with(|| a.0.cmp(&b.0)).then_with(|| selio::natural_cmp(a.1,b.1))
-            });
+            }); }
             self.cached = rows.into_iter().map(|(_,s)| s.clone()).collect();
         }
     }
-    fn visible(&self) -> usize { self.window.as_ref().map(|w| ((w.inner_size().height as usize).saturating_sub(((116 + HEADER_EXTRA) as f64 * w.scale_factor()).round() as usize) / (26.0 * w.scale_factor()).round().max(1.0) as usize).max(1)).unwrap_or(1) }
+    fn visible(&self) -> usize { self.window.as_ref().map(|w| ((w.inner_size().height as usize).saturating_sub(((116 + HEADER_EXTRA) as f64 * (w.scale_factor() * self.gui_scale)).round() as usize) / (26.0 * (w.scale_factor() * self.gui_scale)).round().max(1.0) as usize).max(1)).unwrap_or(1) }
     fn adjust(&mut self) {
         self.selected = self.selected.min(self.cached.len().saturating_sub(1));
         if self.selected < self.offset { self.offset = self.selected; }
@@ -138,7 +155,7 @@ impl Picker {
         self.search_busy = false; self.count = 0;
         self.file_rows.clear();
         self.reset_page(Page::Menu);
-        self.entries = vec!["Passwords".into(), "Files".into(), "Set".into()];
+        self.entries = menu_entries();
         self.refresh();
     }
     fn resume_files(&mut self) {
@@ -150,6 +167,14 @@ impl Picker {
     }
     fn activate(&mut self, el: &ActiveEventLoop) {
         if matches!(self.page, Page::Settings(_)) { self.activate_settings(); return; }
+        #[cfg(feature = "password-edit")]
+        if self.page == Page::Manage {
+            let entry = self.cached.get(self.selected).cloned();
+            if let Some(name) = entry.or_else(|| (!self.query.is_empty()).then(|| self.query.clone())) {
+                self.manage_select(&name);
+            }
+            return;
+        }
         let Some(entry) = self.cached.get(self.selected).cloned() else { return; };
         if self.page == Page::Files {
             if let Some(path) = self.file_rows.get(self.selected).map(|(path, _)| path.clone()) {
@@ -159,6 +184,8 @@ impl Picker {
             return;
         }
         if self.page != Page::Passwords {
+            #[cfg(feature = "password-edit")]
+            if entry == "Manage passwords" { self.management = Default::default(); self.load_passwords(Page::Manage); return; }
             if entry == "Files" { self.resume_files(); }
             else if entry == "Set" { self.settings_page(SettingsPage::Root); }
             else { self.load(); }
@@ -181,8 +208,8 @@ impl ApplicationHandler for Picker {
         let result = (|| -> Result<_,String> {
             let attributes = Window::default_attributes()
                 .with_title("Selio")
-                .with_min_inner_size(winit::dpi::LogicalSize::new(520, 360))
-                .with_inner_size(winit::dpi::LogicalSize::new(720, 480));
+                .with_min_inner_size(winit::dpi::LogicalSize::new(520.0 * self.gui_scale, 360.0 * self.gui_scale))
+                .with_inner_size(winit::dpi::LogicalSize::new(720.0 * self.gui_scale, 480.0 * self.gui_scale));
             #[cfg(target_os = "linux")]
             let attributes = {
                 use winit::platform::x11::{WindowAttributesExtX11, WindowType};
@@ -210,7 +237,33 @@ impl ApplicationHandler for Picker {
             if self.focused && event.state == ElementState::Pressed
                 && self.modifiers == ModifiersState::CONTROL
                 && matches!(&event.logical_key, Key::Character(c) if c.eq_ignore_ascii_case("q"))
-            { el.exit(); return; }
+            {
+                #[cfg(feature = "password-edit")]
+                if self.field.as_ref().is_some_and(field::Field::saving) { return; }
+                el.exit();
+                return;
+            }
+        }
+        #[cfg(feature = "password-edit")]
+        if let Some(field) = &mut self.field {
+            match &event {
+                WindowEvent::CloseRequested if field.saving() => return,
+                WindowEvent::KeyboardInput { event, is_synthetic, .. } => {
+                    if !self.focused || *is_synthetic || event.state != ElementState::Pressed { return; }
+                    self.field_key(event);
+                    if let Some(w) = &self.window { w.request_redraw(); }
+                    return;
+                }
+                WindowEvent::MouseInput { state: ElementState::Pressed, button: MouseButton::Left, .. } => {
+                    if let Some(w) = &self.window {
+                        field.click(self.mouse, w.inner_size().width as f64, w.scale_factor() * self.gui_scale);
+                        w.request_redraw();
+                    }
+                    return;
+                }
+                WindowEvent::MouseWheel { .. } => return,
+                _ => {}
+            }
         }
         if self.copy_result.is_some() {
             if let WindowEvent::KeyboardInput { event, is_synthetic: false, .. } = &event {
@@ -232,6 +285,8 @@ impl ApplicationHandler for Picker {
             WindowEvent::ModifiersChanged(m)=>self.modifiers=m.state(),
             WindowEvent::KeyboardInput{event,is_synthetic,..} if event.state==ElementState::Pressed=>{
                 if !self.focused || is_synthetic || self.modifiers.super_key() { return; }
+                #[cfg(feature = "password-edit")]
+                if self.page == Page::Manage && event.repeat && event.logical_key == Key::Named(NamedKey::Enter) { return; }
                 if event.logical_key == Key::Named(NamedKey::F1) && self.modifiers.is_empty() {
                     self.help = !self.help;
                     if let Some(w)=&self.window {w.request_redraw();} return;
@@ -254,7 +309,11 @@ impl ApplicationHandler for Picker {
                 if (self.modifiers.control_key() || self.modifiers.alt_key())
                     && !event.text.as_ref().is_some_and(|s| accepts_text(self.modifiers, s)) { return; }
                 match event.logical_key {
-                    Key::Named(NamedKey::Escape)=>if let Page::Settings(page) = self.page { match page.parent() { Page::Settings(parent) => self.settings_page(parent), _ => self.menu() } } else if self.page == Page::Files || self.page == Page::Passwords { self.menu(); } else { el.exit(); },
+                    Key::Named(NamedKey::Escape)=>{
+                        #[cfg(feature = "password-edit")]
+                        if self.page == Page::Manage { self.manage_back(); if let Some(w)=&self.window {w.request_redraw();} return; }
+                        if let Page::Settings(page) = self.page { match page.parent() { Page::Settings(parent) => self.settings_page(parent), _ => self.menu() } } else if self.page == Page::Files || self.page == Page::Passwords { self.menu(); } else { el.exit(); }
+                    },
                     Key::Named(NamedKey::Enter)=>self.activate(el),
                     Key::Named(NamedKey::ArrowUp)=>self.selected=self.selected.saturating_sub(1),
                     Key::Named(NamedKey::ArrowDown)=>self.selected=self.selected.saturating_add(1),
@@ -264,21 +323,28 @@ impl ApplicationHandler for Picker {
             },
             WindowEvent::CursorMoved{position,..}=>{self.mouse=(position.x,position.y);return;},
             WindowEvent::MouseInput{state:ElementState::Pressed,button:MouseButton::Left,..}=>{
-                let scale = self.window.as_ref().map_or(1.0, |w| w.scale_factor());
+                let scale = self.window.as_ref().map_or(1.0, |w| w.scale_factor() * self.gui_scale);
                 let top = (ROW_TOP as f64 * scale).round();
                 if !self.help && self.mouse.1>=top {let row=((self.mouse.1-top)/(26.0 * scale).round().max(1.0)) as usize; if row<self.visible() && row+self.offset<self.cached.len(){self.selected=row+self.offset;self.activate(el);}}
             },
-            WindowEvent::MouseWheel{delta,..}=>{if self.help {return;} let y=match delta{MouseScrollDelta::LineDelta(_,y)=>y as f64,MouseScrollDelta::PixelDelta(p)=>p.y/(26.0 * self.window.as_ref().map_or(1.0, |w| w.scale_factor())).round().max(1.0)};if y>0.0{self.selected=self.selected.saturating_sub(y.ceil() as usize);}else{self.selected=self.selected.saturating_add((-y).ceil() as usize);}},
+            WindowEvent::MouseWheel{delta,..}=>{if self.help {return;} let y=match delta{MouseScrollDelta::LineDelta(_,y)=>y as f64,MouseScrollDelta::PixelDelta(p)=>p.y/(26.0 * self.window.as_ref().map_or(1.0, |w| w.scale_factor() * self.gui_scale)).round().max(1.0)};if y>0.0{self.selected=self.selected.saturating_sub(y.ceil() as usize);}else{self.selected=self.selected.saturating_add((-y).ceil() as usize);}},
             _=>{}
         }
         if let Some(w)=&self.window {w.request_redraw();}
     }
 }
+fn menu_entries() -> Vec<String> {
+    vec!["Passwords".into(), "Files".into(), #[cfg(feature = "password-edit")] "Manage passwords".into(), "Set".into()]
+}
 pub fn open(passwords:bool, files:Option<PathBuf>)->io::Result<()> {
     let paths=["/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf","/usr/share/fonts/TTF/DejaVuSans.ttf","/usr/share/fonts/dejavu-sans-fonts/DejaVuSans.ttf","C:/Windows/Fonts/segoeui.ttf"];
     let bytes=std::env::var_os("SELIO_FONT").and_then(|p|std::fs::read(p).ok()).or_else(||paths.iter().find_map(|p|std::fs::read(p).ok())).ok_or_else(||io::Error::other("Set SELIO_FONT to a local TrueType font"))?;
     let font=Font::from_bytes(bytes,FontSettings::default()).map_err(io::Error::other)?;
-    let mut picker=Picker{window:None,surface:None,font,fatal_error:None,manager:None,password_list:None,default_editor:"System default".into(),copy_result:None,entries:vec!["Passwords".into(), "Files".into(), "Set".into()],query:String::new(),selected:0,offset:0,mouse:(0.0,0.0),error:String::new(),page:Page::Menu,editors:Default::default(),file_root:None,saved_files:None,modifiers:ModifiersState::empty(),focused:false,help:false,search:None,generation:0,search_busy:false,count:0,cached:Vec::new(),file_rows:Vec::new()};
+    let gui_scale = selio::config::gui_scale().unwrap_or_else(|e| {
+        crate::diagnostic::record("Invalid GUI scale configuration", Some(e.kind()));
+        selio::config::default_gui_scale()
+    });
+    let mut picker=Picker{gui_scale,#[cfg(feature = "password-edit")] management:Default::default(),#[cfg(feature = "password-edit")] field:None,window:None,surface:None,font,fatal_error:None,manager:None,password_list:None,default_editor:"System default".into(),copy_result:None,entries:menu_entries(),query:String::new(),selected:0,offset:0,mouse:(0.0,0.0),error:String::new(),page:Page::Menu,editors:Default::default(),file_root:None,saved_files:None,modifiers:ModifiersState::empty(),focused:false,help:false,search:None,generation:0,search_busy:false,count:0,cached:Vec::new(),file_rows:Vec::new()};
     picker.refresh();
     if passwords {picker.load();}
     if let Some(root) = files {picker.load_files(root);}
@@ -289,6 +355,10 @@ pub fn open(passwords:bool, files:Option<PathBuf>)->io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn main_menu_order() {
+        assert_eq!(menu_entries(), vec!["Passwords", "Files", #[cfg(feature = "password-edit")] "Manage passwords", "Set"]);
+    }
     #[test]
     fn settings_navigation() {
         use SettingsPage::*;

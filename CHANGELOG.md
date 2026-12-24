@@ -1,6 +1,18 @@
 # Changelog
 
-## Unreleased
+## 0.2.0
+
+- Add local Linux user installation and uninstallation; allow selecting the password-edit feature in both desktop installers. Preserve configuration and password stores.
+
+- Add platform-specific GUI scale with TOML override; improve generator Exclude spacing and shortcut colors.
+
+- Clarify generator controls with graphical checkboxes and keyboard hints; accept character-space key events.
+
+- Add optional Ctrl+G password generator with OS randomness, configurable character sets, Unicode Include/Exclude and two-row controls. Generation does not save.
+
+- Add optional field editing, masked password input, clipboard paste, multiline notes and confirmed overwrites through Pass/Gopass. Recheck the target before saving.
+
+- Order password management fields by existence and TOML order; dim missing fields without status suffixes.
 
 - Scale GUI geometry, text and mouse input using monitor DPI; center the Windows window on its initial monitor.
 
@@ -23,7 +35,8 @@
 - Initial project specification and architecture.
 - Initial search ranking prototype and unit tests (unverified).
 
-## Unreleased
+
+
 
 - Add read-only Pass CLI and filesystem listing test.
 - Keep development local without hosted CI requirements.
@@ -46,7 +59,10 @@
 
 - File path copying uses arboard instead of external clipboard commands. On Linux a separate owner keeps the selection available after the picker closes.
 
-### Unreleased
+#
+- Default generator to alphanumeric only, show brackets before special characters, expand character previews and center the green shortcut hint. Preserve main menu order and tint Set muted red.
+
+
 
 - Add Gopass support and persistent password manager selection in Set.
 - Copy passwords on a background thread.
@@ -63,3 +79,7 @@
 - Cancel background password listing on picker exit; terminate and reap the Gopass listing process.
 
 - Windows: per-user installation, Start menu shortcut and Alt+P password picker listener.
+
+## Optional password management
+
+Build with `cargo build --release --features password-edit` to enable the separate Manage passwords menu. The default build retains search and copy only. Management reads and saves one selected field under `group/subject/field`. The root TOML array `password_fields` supplies the suggested names and order. Other path depths remain available in ordinary search.

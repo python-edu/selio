@@ -7,7 +7,7 @@ impl Picker {
         self.adjust();
         let window = self.window.as_ref().ok_or("No window")?;
         let size = window.inner_size();
-        let scale = window.scale_factor();
+        let scale = window.scale_factor() * self.gui_scale;
         let px = |n: usize| (n as f64 * scale).round() as usize;
         let (Some(w), Some(h)) = (NonZeroU32::new(size.width), NonZeroU32::new(size.height)) else { return Ok(()); };
         let rows: Vec<String> = self.cached.iter().skip(self.offset).take(self.visible()).cloned().collect();
@@ -40,6 +40,11 @@ impl Picker {
         buf.fill(0x202124);
         let font = ScaledFont { font: &self.font, scale: scale as f32 };
         let font = &font;
+        #[cfg(feature = "password-edit")]
+        if let Some(field) = &self.field {
+            field.draw(&mut buf, w, h, font, &self.error);
+            return buf.present().map_err(|e| e.to_string());
+        }
         let hint = if self.help { "F1: Close help" } else { "F1: Help" };
         let hint_x = w.saturating_sub(text_width(font, hint) + px(20));
         if self.help {
@@ -66,7 +71,9 @@ impl Picker {
             return buf.present().map_err(|e| e.to_string());
         }
         let scope = self.file_root.as_ref().map(|p| format!("Scope: {}", p.display())).unwrap_or_default();
-        let heading = if self.page == Page::Files {&scope} else if self.page == Page::Passwords {"Passwords"} else {match self.page {Page::Settings(Root) =>"Set",Page::Settings(Editor) =>"Set / Editor",Page::Settings(ManualEditor) =>"Set / Editor / Manual",Page::Settings(HiddenFiles) =>"Set / Hidden files",Page::Settings(HiddenDirectories) =>"Set / Hidden directories",Page::Settings(Exclusions) =>"Set / Excluded directories",Page::Settings(AddExclusion) =>"Set / Exclusions / Add",Page::Settings(RemoveExclusion) =>"Set / Exclusions / Remove",Page::Settings(UseExclusions) =>"Set / Use exclusions",Page::Settings(CurrentExclusions) =>"Set / Current exclusions",Page::Settings(PasswordManager) =>"Set / Password manager",Page::Settings(RestoreDefaults) =>"Set / Restore all defaults",_=>"Selio"}};
+        #[cfg(feature = "password-edit")]
+        let manage_heading = self.management.heading();
+        let heading = if self.page == Page::Files {&scope} else if self.page == Page::Passwords {"Passwords"} else {match self.page {#[cfg(feature = "password-edit")] Page::Manage => &manage_heading,Page::Settings(Root) =>"Set",Page::Settings(Editor) =>"Set / Editor",Page::Settings(ManualEditor) =>"Set / Editor / Manual",Page::Settings(HiddenFiles) =>"Set / Hidden files",Page::Settings(HiddenDirectories) =>"Set / Hidden directories",Page::Settings(Exclusions) =>"Set / Excluded directories",Page::Settings(AddExclusion) =>"Set / Exclusions / Add",Page::Settings(RemoveExclusion) =>"Set / Exclusions / Remove",Page::Settings(UseExclusions) =>"Set / Use exclusions",Page::Settings(CurrentExclusions) =>"Set / Current exclusions",Page::Settings(PasswordManager) =>"Set / Password manager",Page::Settings(RestoreDefaults) =>"Set / Restore all defaults",_=>"Selio"}};
         let split = if self.page == Page::Files { heading.find(": ").map(|i| i+2) } else { heading.rfind(" / ").map(|i| i+3) };
         if let Some(i) = split {
             header_text(&mut buf,w,h,font,px(20),&heading[..i],0xa0a4aa);
@@ -90,7 +97,12 @@ impl Picker {
             let selected = i+self.offset == self.selected;
             if selected { for line in y..(y+px(26)).min(h) { if w > px(40) { buf[line*w+px(20)..(line+1)*w-px(20)].fill(0x465747); } } }
             let destructive = (self.page == Page::Settings(Root) && row == "Restore all defaults") || (self.page == Page::Settings(RestoreDefaults) && row == "Confirm restore all defaults");
-            let ranges = if destructive { Vec::new() } else { selio::match_ranges(&self.query,row,false) };
+            #[cfg(feature = "password-edit")]
+            let missing = self.page == Page::Manage && self.management.missing(row);
+            #[cfg(not(feature = "password-edit"))]
+            let missing = false;
+            let settings_entry = self.page == Page::Menu && row == "Set";
+            let ranges = if destructive || missing || settings_entry { Vec::new() } else { selio::match_ranges(&self.query,row,false) };
             let prefix = if self.page == Page::Files || self.page == Page::Passwords { row.rfind(['/', '\\']).map_or(0, |i| i+1) } else { 0 };
             if self.page == Page::Files {
                 use selio::files::EntryKind::*;
@@ -99,7 +111,7 @@ impl Picker {
                     text(&mut buf,w,h,font,px(28),y+px(19),marker,color);
                 }
             }
-            text_row(&mut buf,w,h,font,if self.page == Page::Files {px(52)} else if self.page == Page::Settings(CurrentExclusions) {px(20) + text_width(font, "00000000")} else {px(28)},y+px(19),row,if destructive {0xf0a050} else {0xe2e4e6},&ranges,prefix);
+            text_row(&mut buf,w,h,font,if self.page == Page::Files {px(52)} else if self.page == Page::Settings(CurrentExclusions) {px(20) + text_width(font, "00000000")} else {px(28)},y+px(19),row,if destructive {0xf0a050} else if settings_entry {0xdf8b80} else if missing {0x85888c} else {0xe2e4e6},&ranges,prefix);
             if let Some(value) = values.get(row.as_str()) { text(&mut buf,w,h,font,value_x,y+px(19),value,if self.page == Page::Settings(Root) {0xaaaaaa} else {0x9acb8b}); }
         }
         let footer = if self.error.is_empty() { if busy { format!("{count} results | Scanning...") } else { format!("{count} results (showing {}) | Enter | Esc", self.cached.len()) } } else { self.error.clone() };
