@@ -12,6 +12,18 @@ See REQUIREMENTS.md, ARCHITECTURE.md, BUILD.md and PROJECT_STATUS.md.
 
 The main menu preserves the order Passwords, Files, Manage passwords (when enabled), Set, even when filtered. Set uses a muted red label.
 
+### Installation and Alt+P
+
+See [RELEASE.md](RELEASE.md) for installing prebuilt binaries over SSH and [BUILD.md](BUILD.md) for building from source.
+
+On Debian 13 with i3/X11, add this line to the active i3 configuration (typically `~/.config/i3/config`):
+
+```text
+bindsym Mod1+p exec --no-startup-id ~/.local/bin/selio
+```
+
+Check for an existing binding, then run `i3 -C -c ~/.config/i3/config && i3-msg reload`. This opens the Selio main menu, as verified on Legion. Append `pass` to open the password picker directly. The installer leaves i3 configuration untouched; remove the binding manually if no longer needed. On Windows the installed launcher registers Alt+P for the password picker automatically.
+
 ### Password manager
 
 Choose `Set` → `Password manager` → `auto`, `pass`, or `gopass`.

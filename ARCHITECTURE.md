@@ -61,4 +61,6 @@ The main menu filters without ranking or reordering. Generator control order is 
 
 The GUI scale multiplier is loaded once at startup and applied to logical window dimensions, rendering and mouse coordinates in addition to monitor DPI. Invalid values fall back to the platform default and are logged.
 
-Desktop installation builds the selected Cargo feature variant with the lockfile and copies executables into per-user locations. Linux uses a desktop entry and user-configured shortcut; Windows retains the launcher and hotkey listener. No updater or network service is introduced.
+Source installation builds the selected Cargo feature variant with the lockfile. Binary packages contain executables for the selected variant and reuse the per-user installers in binary mode. Linux uses a desktop entry and user-configured shortcut; Windows retains the launcher and hotkey listener. No updater or network service is introduced.
+
+Release archives are kept outside the bare Git repository. The publishing script checks build metadata against the release tag, verifies uploaded checksums via SSH and publishes latest.toml only after all four archives are transferred. SSH host authentication and access control establish trust for manual distribution. No automatic update client is present.

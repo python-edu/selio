@@ -15,20 +15,13 @@ Local development does not require GitHub. Test the read-only CLI with `cargo ru
 
 The desktop GUI uses software rendering with X11/Wayland support. Run `selio` for the menu or `selio pass` for the password picker. Set SELIO_FONT to a local TrueType font if automatic lookup fails. No fonts are bundled. Verify the editor separately on both desktops. Android, IME and accessibility remain unverified. A graphical GPG pinentry may be needed.
 
-For local Linux development, link the release binary once:
-
-```sh
-mkdir -p ~/.local/bin
-ln -sfn ~/selio/target/release/selio ~/.local/bin/selio
-```
-
-Subsequent `cargo build --release` builds update the linked executable.
+For local development, test with `./target/release/selio` (Windows: `.\target\release\selio.exe`). Keep the installed executable separate from development builds.
 
 Run `selio files [DIRECTORY]` to search a directory (home by default). Hidden entries and symlinks are skipped. Opening is enabled after discovery finishes.
 
 ## User installation (v0.2.0)
 
-These are local source installers, not standalone binary packages. Install stable Rust, Cargo and the platform build prerequisites first. Close Selio before installing or uninstalling. The scripts build the selected variant with the committed lockfile; no administrator rights are needed. Re-run the installer to update or switch variants. Configuration and password stores are preserved. No automatic updates yet.
+For source installation, use the commands below. Ready-built packages and publication instructions are in RELEASE.md. Install stable Rust, Cargo and the platform build prerequisites first. Close Selio before installing or uninstalling. The scripts build the selected variant with the committed lockfile; no administrator rights are needed. Re-run the installer to update or switch variants. Configuration and password stores are preserved. No automatic updates yet.
 
 ### Linux
 
@@ -36,7 +29,7 @@ These are local source installers, not standalone binary packages. Install stabl
 sh install.sh --password-edit  # or sh install.sh for read-only passwords
 ```
 
-Installs a separate executable in `~/.local/bin/selio` (replacing the old development symlink if present) and a desktop menu entry. Ensure `~/.local/bin` is on the desktop session and shell PATH. For Alt+P, configure your desktop/window manager to run `selio pass`. Run `sh uninstall.sh` to remove the installed executable and menu entry. Development builds no longer replace the installed executable; use `./target/release/selio` to test them.
+Installs a separate executable in `~/.local/bin/selio` (replacing the old development symlink if present) and a desktop menu entry. Ensure `~/.local/bin` is on the desktop session and shell PATH. For Alt+P, configure your desktop/window manager as described in README.md. Run `sh uninstall.sh` to remove the installed executable and menu entry. Development builds no longer replace the installed executable; use `./target/release/selio` to test them.
 
 ### Windows
 
@@ -48,7 +41,7 @@ Omit `-PasswordEdit` for read-only passwords. The installer copies both executab
 
 ### Release checklist
 
-On both systems run `cargo test --locked`, `cargo test --locked --features password-edit` and install each variant in turn. Verify menu, password search/copy, file search, shortcuts, editing/generator in a disposable store, GUI scaling, reinstall and uninstall. Verify configuration and password store preservation. Commit and tag v0.2.0 only after checks pass. Future updates may use a configurable home server or GitHub; authenticate packages before installing them.
+On both systems run `cargo test --locked`, `cargo test --locked --features password-edit` and install each variant in turn. Verify menu, password search/copy, file search, shortcuts, editing/generator in a disposable store, GUI scaling, reinstall and uninstall. Verify configuration and password store preservation. Run `sh tests/install-linux.sh` for the isolated binary installer smoke test. Follow RELEASE.md to package, verify, tag and publish.
 
 ## Optional password management
 

@@ -1,18 +1,23 @@
-param([switch]$PasswordEdit)
+param([switch]$PasswordEdit, [switch]$Binary)
 $ErrorActionPreference = 'Stop'
 $destination = Join-Path $env:LOCALAPPDATA 'Programs\Selio'
 $launcher = Join-Path $destination 'selio-launcher.exe'
-# Always build the selected variant; do not install a stale feature build.
-Push-Location $PSScriptRoot
-try {
-    $cargoArgs = @('build', '--locked', '--release', '--no-default-features')
-    if ($PasswordEdit) { $cargoArgs += @('--features', 'password-edit') }
-    & cargo @cargoArgs
-    if ($LASTEXITCODE -ne 0) { throw 'Selio build failed.' }
-} finally { Pop-Location }
-$source = Join-Path $PSScriptRoot 'target\release'
+if ($Binary) {
+    if ($PasswordEdit) { throw 'Choose the desired binary package instead of -PasswordEdit.' }
+    $source = $PSScriptRoot
+} else {
+    # Always build the selected variant; do not install a stale feature build.
+    Push-Location $PSScriptRoot
+    try {
+        $cargoArgs = @('build', '--locked', '--release', '--no-default-features')
+        if ($PasswordEdit) { $cargoArgs += @('--features', 'password-edit') }
+        & cargo @cargoArgs
+        if ($LASTEXITCODE -ne 0) { throw 'Selio build failed.' }
+    } finally { Pop-Location }
+    $source = Join-Path $PSScriptRoot 'target\release'
+}
 foreach ($name in @('selio.exe', 'selio-launcher.exe')) {
-    if (-not (Test-Path (Join-Path $source $name))) { throw "Run cargo build --release first: missing $name" }
+    if (-not (Test-Path (Join-Path $source $name))) { throw "Missing executable: $name" }
 }
 Get-Process selio-launcher -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $launcher } | Stop-Process
 New-Item -ItemType Directory -Force $destination | Out-Null

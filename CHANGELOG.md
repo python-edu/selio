@@ -2,6 +2,8 @@
 
 ## 0.2.0
 
+- Add native binary packages for both feature variants, SSH publication with checksums and a release manifest, and document the verified i3 shortcut.
+
 - Add local Linux user installation and uninstallation; allow selecting the password-edit feature in both desktop installers. Preserve configuration and password stores.
 
 - Add platform-specific GUI scale with TOML override; improve generator Exclude spacing and shortcut colors.
@@ -59,7 +61,6 @@
 
 - File path copying uses arboard instead of external clipboard commands. On Linux a separate owner keeps the selection available after the picker closes.
 
-#
 - Default generator to alphanumeric only, show brackets before special characters, expand character previews and center the green shortcut hint. Preserve main menu order and tint Set muted red.
 
 

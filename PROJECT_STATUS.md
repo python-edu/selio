@@ -37,6 +37,8 @@ Before the field editor, the user verified 18 default tests and 20 with `passwor
 
 Linux: field editing verified by user (18 default / 25 feature tests, release build and manual save, read, cancellation, Unicode and notes). Ordinary copy still returns the first line of notes. Generator added; local tests and GUI verification pending. Windows editing verification remains pending.
 
-## v0.2.0 release candidate
+## v0.2.0 verification
 
-Linux: user verified 20 default and 31 feature tests, warning-free feature release build, editing, generator and GUI scaling before release packaging. Installer changes and current Windows build still require local verification. Installers build from source and keep the installed binary separate from development builds. Manual updates only; configurable authenticated update sources are future work. Android remains deferred.
+Tested by the user at commit `9619806` on Debian 13 + i3/X11 and Windows. Both platforms passed 20 default and 31 password-edit tests, and built the feature-enabled release without warnings. Linux installation, editing, generator and scaling were verified. Alt+P works through an i3 binding. Windows source update, installation, Alt+P and application functions were reported working.
+
+Binary packaging and publication scripts are added for the release. Native package builds and installation from the resulting archives still need local verification before publication. No Rust runtime code changed in the packaging patch. The automatic updater, synchronization conflict improvements, and Android remain future work.

@@ -85,3 +85,5 @@ Stable Rust, minimal dependencies, committed lockfile, pinned toolchain once ver
 - Default GUI scale is 0.85 on Linux and 1.0 on Windows; allow a TOML override. Generator shortcut keys are green, descriptions lowercase gray, with separated groups.
 
 - Desktop user installers select the read-only or password-edit build, preserve settings and password stores on reinstall/uninstall, and keep installed binaries separate from development builds. Manual updates initially; future update sources may be a home server or GitHub and must authenticate packages.
+
+- Publish native binary packages for both desktop variants without requiring Rust or Cargo on user machines. Keep release archives outside Git history, use a manifest and checksums, and preserve the existing SSH-only distribution workflow.
