@@ -49,7 +49,7 @@ impl Picker {
             return;
         }
         if page == ManualEditor {
-            match shlex::split(&self.query) { Some(args) if !args.is_empty() => self.save_editor(args), _ => self.error = "Enter a valid editor command".into() }
+            match super::editor::arguments(&self.query) { Some(args) if !args.is_empty() => self.save_editor(args), _ => self.error = "Enter a valid editor command".into() }
             return;
         }
         let Some(entry) = self.cached.get(self.selected).cloned() else { return; };

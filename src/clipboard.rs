@@ -35,7 +35,6 @@ pub fn owner(secret: bool) -> io::Result<()> {
     Ok(())
 }
 
-#[cfg(feature = "password-edit")]
 pub fn paste() -> io::Result<String> {
     arboard::Clipboard::new().and_then(|mut clipboard| clipboard.get_text()).map_err(io::Error::other)
 }

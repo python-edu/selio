@@ -47,6 +47,8 @@ Windows file search must support all drive letters assigned to the current sessi
 
 One schema and one TOML configuration per installation: built-in defaults, generated commented configuration for manual editing, and interactive selection of supported values. Interactive edits preserve unrelated settings and comments. Validate changes, apply immediately where possible, support per-setting and full reset. Report settings requiring restart.
 
+Manual editor configuration supports single-line clipboard paste and Tab completion of local filesystem paths, including native Windows paths with spaces and backslashes. Keep explicit executable argument arrays and report clipboard or path errors in the GUI.
+
 ## Passwords
 
 - Preserve existing Pass entries at all depths for search and copy. Manage independent encrypted entries at `group/subject/field`, e.g. `shops/example/password.gpg`. Only `notes` may contain multiple lines.

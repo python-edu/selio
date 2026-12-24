@@ -57,6 +57,8 @@ impl Picker {
                 lines.extend([("Enter", "Open file / enter directory"), ("Alt+Enter", "Open with system application"), ("Alt+Up", "Parent directory"), ("Ctrl+C", "Copy full path and close"), ("F / D", "File / directory"), ("L / !", "Symbolic link / broken link")]);
                 #[cfg(windows)]
                 lines.push(("Ctrl+D / drive icon", "Choose drive"));
+            } else if self.page == Page::Settings(ManualEditor) {
+                lines.extend([("Ctrl+V", "Paste editor path"), ("Tab", "Complete editor path"), ("Enter", "Save editor")]);
             } else if self.page == Page::Passwords {
                 lines.push(("Enter", "Copy password and close"));
             } else if self.page != Page::Settings(CurrentExclusions) {
@@ -109,8 +111,19 @@ impl Picker {
         let prompt = if self.page == Page::Settings(ManualEditor) {"Command: "} else if self.page == Page::Settings(AddExclusion) {"Name: "} else {"Search: "};
         text(&mut buf,w,h,font,px(28),px(72),prompt,0xa0a4aa);
         let query_x = px(28) + text_width(font,prompt);
-        text(&mut buf,w,h,font,query_x,px(72),&self.query,0xf0f0f0);
-        let caret = query_x.saturating_add(text_width(font,&self.query));
+        let mut query = self.query.as_str();
+        if self.page == Page::Settings(ManualEditor) {
+            // Keep the end of long paths visible while typing or completing.
+            let limit = w.saturating_sub(query_x + px(28));
+            let mut width = text_width(font, query);
+            while width > limit {
+                let Some(c) = query.chars().next() else { break; };
+                width = width.saturating_sub(font.font.metrics(c, 16.0 * font.scale).advance_width.round().max(0.0) as usize);
+                query = &query[c.len_utf8()..];
+            }
+        }
+        text(&mut buf,w,h,font,query_x,px(72),query,0xf0f0f0);
+        let caret = query_x.saturating_add(text_width(font,query));
         if self.focused && caret < w.saturating_sub(px(20)) { for y in px(57)..px(74).min(h) { buf[y*w+caret] = 0xefc36b; } }
         let value_x = if values.is_empty() { 0 } else {
             px(28) + self.entries.iter().map(|key| text_width(font,key)).max().unwrap_or(0) + px(24)
@@ -137,7 +150,7 @@ impl Picker {
             text_row(&mut buf,w,h,font,if self.page == Page::Files {px(52)} else if self.page == Page::Settings(CurrentExclusions) {px(20) + text_width(font, "00000000")} else {px(28)},y+px(19),row,if destructive {0xf0a050} else if settings_entry {0xdf8b80} else if missing {0x85888c} else {0xe2e4e6},&ranges,prefix);
             if let Some(value) = values.get(row.as_str()) { text(&mut buf,w,h,font,value_x,y+px(19),value,if self.page == Page::Settings(Root) {0xaaaaaa} else {0x9acb8b}); }
         }
-        let footer = if self.error.is_empty() { if busy { format!("{count} results | Scanning...") } else { format!("{count} results (showing {}) | Enter | Esc", self.cached.len()) } } else { self.error.clone() };
+        let footer = if self.error.is_empty() && self.page == Page::Settings(ManualEditor) { "Ctrl+V: Paste | Tab: Complete | Enter: Save | Esc".into() } else if self.error.is_empty() { if busy { format!("{count} results | Scanning...") } else { format!("{count} results (showing {}) | Enter | Esc", self.cached.len()) } } else { self.error.clone() };
         let footer_top = h.saturating_sub(px(34));
         if footer_top < h { buf[footer_top*w..(footer_top+1)*w].fill(0x414449); }
         text(&mut buf,w,h,font,px(20),h.saturating_sub(px(12)),&footer,if self.error.is_empty() {0xb0b4ba} else {0xefc36b});

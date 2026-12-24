@@ -24,6 +24,10 @@ bindsym Mod1+p exec --no-startup-id ~/.local/bin/selio
 
 Check for an existing binding, then run `i3 -C -c ~/.config/i3/config && i3-msg reload`. This opens the Selio main menu, as verified on Legion. Append `pass` to open the password picker directly. The installer leaves i3 configuration untouched; remove the binding manually if no longer needed. On Windows the installed launcher registers Alt+P for the password picker automatically.
 
+### Editor configuration
+
+Choose Set → Editor → Enter manually. Ctrl+V pastes a single-line command or a copied executable path (including Windows backslashes and spaces). Tab completes the path up to a common prefix and shows matching names if ambiguous; type more characters and press Tab again. Complete the executable path before adding arguments. Use double quotes around paths followed by arguments. Enter saves the command; Escape cancels.
+
 ### File search
 
 Files starts in the working directory on both platforms. On Windows, click the drive icon in the top-right corner of Files (or press Ctrl+D) from any directory to list assigned drive letters, including mapped network drives. Select a drive with Enter or a click; only that drive is searched. Escape from the drive list restores the previous scope and query. Alt+Up navigates to the parent directory as before. Returning to Files within the same session restores the previous scope.

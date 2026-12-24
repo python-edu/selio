@@ -5,6 +5,7 @@ use fontdue::{Font, FontSettings};
 
 mod render;
 mod settings;
+mod editor;
 mod view;
 mod background;
 #[cfg(feature = "password-edit")]
@@ -316,6 +317,17 @@ impl ApplicationHandler for Picker {
                 if self.help {
                     if event.logical_key == Key::Named(NamedKey::Escape) { self.help = false; if let Some(w)=&self.window {w.request_redraw();} }
                     return;
+                }
+                if self.page == Page::Settings(SettingsPage::ManualEditor) {
+                    if self.modifiers == ModifiersState::CONTROL && matches!(&event.logical_key, Key::Character(c) if c.eq_ignore_ascii_case("v")) {
+                        if !event.repeat { self.paste_editor(); }
+                        if let Some(w)=&self.window {w.request_redraw();} return;
+                    }
+                    if self.modifiers.is_empty() && event.logical_key == Key::Named(NamedKey::Tab) {
+                        if !event.repeat { self.complete_editor(); }
+                        if let Some(w)=&self.window {w.request_redraw();} return;
+                    }
+                    self.error.clear();
                 }
                 if self.page == Page::Files {
                     #[cfg(windows)]

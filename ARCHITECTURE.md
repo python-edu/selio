@@ -43,6 +43,8 @@ Background polling sets the event-loop schedule once per cycle: 50 ms while a se
 
 On Windows, a header drive icon and Ctrl+D open the drive list from any file scope without changing the initial working-directory navigation. The icon uses shared DPI-scaled bounds for rendering and mouse input. The drive list uses GetLogicalDrives through the file adapter without new dependencies or filesystem traversal. Selecting a drive starts the existing background search at its absolute root. Leaving a scope cancels its search; Escape from the drive list restores the previous scope and query. The scan worker keeps its result channel open until any root error is sent, so a failed scan cannot silently become idle.
 
+Manual editor path input uses the shared native clipboard in both feature variants. The editor helper completes only one directory level per Tab, preserves literal executable paths (including spaces and Windows backslashes), and retains shell-style argument parsing for commands. Commands are still saved as argument arrays and executed without a shell.
+
 File result metadata is stored in row order alongside the displayed labels. Both vectors are replaced together from each search snapshot; opening, copying and drawing use the same row index instead of label-keyed maps.
 
 ## Optional password management

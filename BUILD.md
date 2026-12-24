@@ -13,7 +13,7 @@ Future CI: native Linux and Windows builds, formatting, Clippy, tests, security 
 
 Local development does not require GitHub. Test the read-only CLI with `cargo run -- pass list` and `cargo run -- pass search QUERY`. Copy only after verifying the selected identifier. Selio handles clipboard expiry; decrypted values pass through memory and private pipes.
 
-The desktop GUI uses software rendering with X11/Wayland support. Run `selio` for the menu or `selio pass` for the password picker. Set SELIO_FONT to a local TrueType font if automatic lookup fails. No fonts are bundled. Verify the editor separately on both desktops. Android, IME and accessibility remain unverified. A graphical GPG pinentry may be needed.
+The desktop GUI uses software rendering with X11/Wayland support. Run `selio` for the menu or `selio pass` for the password picker. Set SELIO_FONT to a local TrueType font if automatic lookup fails. No fonts are bundled. Verify the editor separately on both desktops: paste a native executable path with spaces using Ctrl+V, complete directory and file names using Tab (including ambiguous prefixes), and save a quoted path with arguments. Verify opening a text file with the configured editor. Android, IME and accessibility remain unverified. A graphical GPG pinentry may be needed.
 
 For local development, test with `./target/release/selio` (Windows: `.\target\release\selio.exe`). Keep the installed executable separate from development builds.
 
@@ -21,7 +21,7 @@ Run `selio files [DIRECTORY]` to search a directory. On Windows, Files starts in
 
 ## User installation (v0.2.0)
 
-For source installation, use the commands below. Ready-built packages and publication instructions are in RELEASE.md. Install stable Rust, Cargo and the platform build prerequisites first. Close Selio before installing or uninstalling. The scripts build the selected variant with the committed lockfile; no administrator rights are needed. Re-run the installer to update or switch variants. Configuration and password stores are preserved. No automatic updates yet.
+For source installation, use the commands below. Ready-built packages and publication instructions are in RELEASE.md. Install stable Rust, Cargo and the platform build prerequisites first. Close Selio before installing or uninstalling. The scripts build the selected variant with the committed lockfile; no administrator rights are needed. Pulling source or running a development build does not replace the installed version. To use tested changes from the current branch immediately, close the picker and rerun the source installer below on each machine (choose the same feature variant). On Windows the installer also restarts the installed hotkey listener. No new release or tag is required for a local development installation. Re-run the installer to update or switch variants. Configuration and password stores are preserved. No automatic updates yet.
 
 ### Linux
 

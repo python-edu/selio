@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Support Ctrl+V and Tab path completion in Set / Editor / Enter manually, including native Windows executable paths with spaces and backslashes.
+
 - Windows: preserve the default Files start scope and allow switching drives via the header drive icon or Ctrl+D, including mapped network drives. Report root scan errors reliably in the GUI.
 
 ## 0.2.0
