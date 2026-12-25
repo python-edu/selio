@@ -1,5 +1,6 @@
 mod gui;
 mod diagnostic;
+mod update;
 
 use std::{env, io};
 

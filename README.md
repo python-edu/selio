@@ -2,7 +2,7 @@
 
 Rust launcher and picker for Linux and Windows. Android is planned.
 
-Version 0.2.0. See BUILD.md for per-user installation, optional password editing and manual updates.
+Version 0.2.0. See BUILD.md for per-user installation, optional password editing and installation.
 
 Initial focus: existing Pass/Gopass password stores and file search. No macOS support planned for the first release.
 
@@ -95,3 +95,9 @@ generator_exclude = ""
 Length counts Unicode scalar values (1–1024). Include adds characters to the pool; Exclude takes precedence. Each enabled character class must have an available character and enough length to represent it. Invalid settings are reported in the GUI. NUL and line breaks cannot be generated for a single-line password. Generator settings edited in the form are not persisted.
 
 GUI scale defaults to 0.85 on Linux and 1.0 on Windows. Set `gui_scale = 1.0` in `config.toml` to override (range 0.5–2.0); restart Selio. Monitor DPI scaling still applies.
+
+## Update
+
+Open **Set / Update** in the installed application. Selio checks `http://software.lan/selio/latest.toml` on demand, selects the package for its own system and feature variant, and offers a download only if a newer numeric version exists. Enter downloads; a separate Enter after verification installs and closes. Escape backs out or cancels an active download. On Windows close other installed Selio windows and allow any secret clipboard owner to expire before installation. Reopen Selio after updating; the hotkey configuration and password store are retained.
+
+The optional root TOML setting `update_source = "http://software.lan/selio"` points to a compatible distribution directory, without a trailing filename. This version uses unsigned HTTP metadata and SHA-256 only; use a trusted network/source. No background requests, no SSH or Rust toolchain required for binary updates. Requires curl (curl.exe on Windows), GNU tar and sha256sum on Linux, or Windows PowerShell 5.1 on Windows. Native GitHub Releases integration is not yet implemented.

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add on-demand Set / Update for installed x86-64 Linux and Windows builds, using the existing HTTP distribution and SHA-256 manifest. Preserve feature variant, configuration and shortcuts; confirm installation separately after download. Digital release signatures are deferred.
+
 - Harden Windows compatibility: case-insensitive directory exclusions, release ordinary clipboard owners, retry temporary clipboard contention for secret expiry, hide password copy subprocess consoles and reject installation while the installed picker is active.
 
 - Add confirmed non-recursive deletion of one selected Passwords entry via Ctrl+Delete or the footer action in password-edit builds. Preserve the query and refresh from the same manager.

@@ -10,6 +10,7 @@ mod settings;
 mod editor;
 mod view;
 mod background;
+mod updater;
 #[cfg(feature = "password-edit")]
 mod management;
 #[cfg(feature = "password-edit")]
@@ -47,6 +48,7 @@ impl SettingsPage {
 }
 
 struct Picker {
+    updater: Option<updater::Updater>,
     #[cfg(feature = "password-edit")]
     management: management::Browser,
     #[cfg(feature = "password-edit")]
@@ -305,6 +307,26 @@ impl ApplicationHandler for Picker {
         match result {Ok((window,surface))=>{window.request_redraw();self.window=Some(window);self.surface=Some(surface);},Err(e)=>{crate::diagnostic::record("Window initialization failed", None);self.fatal_error=Some(e);el.exit();}}
     }
     fn window_event(&mut self,el:&ActiveEventLoop,_:WindowId,event:WindowEvent) {
+        if let Some(dialog) = &self.updater {
+            match &event {
+                WindowEvent::CloseRequested if dialog.busy() => { self.close_update(); if let Some(w) = &self.window { w.request_redraw(); } return; },
+                WindowEvent::KeyboardInput { event, is_synthetic, .. } => {
+                    if self.focused && !*is_synthetic && event.state == ElementState::Pressed {
+                        self.update_key(event, el);
+                        if let Some(w) = &self.window { w.request_redraw(); }
+                    }
+                    return;
+                }
+                WindowEvent::MouseInput { state: ElementState::Pressed, button: MouseButton::Left, .. } => {
+                    if self.focused { self.update_click(el); }
+                    if let Some(w) = &self.window { w.request_redraw(); }
+                    return;
+                }
+                WindowEvent::MouseInput { .. } | WindowEvent::MouseWheel { .. } => return,
+                WindowEvent::CursorMoved { position, .. } => { self.mouse = (position.x, position.y); return; }
+                _ => {}
+            }
+        }
         if let WindowEvent::KeyboardInput { event, is_synthetic: false, .. } = &event {
             if self.focused && event.state == ElementState::Pressed
                 && self.modifiers == ModifiersState::CONTROL
@@ -552,7 +574,7 @@ pub fn open(passwords:bool, files:Option<PathBuf>)->io::Result<()> {
         crate::diagnostic::record("Invalid GUI scale configuration", Some(e.kind()));
         selio::config::default_gui_scale()
     });
-    let mut picker=Picker{gui_scale,#[cfg(feature = "password-edit")] management:Default::default(),#[cfg(feature = "password-edit")] field:None,#[cfg(feature = "password-edit")] deletion:None,window:None,surface:None,font,fatal_error:None,manager:None,password_list:None,default_editor:"System default".into(),copy_result:None,entries:menu_entries(),query:TextEdit::default(),selected:0,offset:0,mouse:(0.0,0.0),error:String::new(),page:Page::Menu,editors:Default::default(),editor_completion:None,file_root:None,saved_files:None,modifiers:ModifiersState::empty(),focused:false,help:false,search:None,generation:0,search_busy:false,count:0,cached:Vec::new(),file_rows:Vec::new()};
+    let mut picker=Picker{updater:None,gui_scale,#[cfg(feature = "password-edit")] management:Default::default(),#[cfg(feature = "password-edit")] field:None,#[cfg(feature = "password-edit")] deletion:None,window:None,surface:None,font,fatal_error:None,manager:None,password_list:None,default_editor:"System default".into(),copy_result:None,entries:menu_entries(),query:TextEdit::default(),selected:0,offset:0,mouse:(0.0,0.0),error:String::new(),page:Page::Menu,editors:Default::default(),editor_completion:None,file_root:None,saved_files:None,modifiers:ModifiersState::empty(),focused:false,help:false,search:None,generation:0,search_busy:false,count:0,cached:Vec::new(),file_rows:Vec::new()};
     picker.refresh();
     if passwords {picker.load();}
     if let Some(root) = files {picker.load_files(root);}

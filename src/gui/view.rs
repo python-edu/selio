@@ -64,6 +64,10 @@ impl Picker {
         buf.fill(0x202124);
         let font = ScaledFont { font: &self.font, scale: scale as f32 };
         let font = &font;
+        if let Some(dialog) = &self.updater {
+            dialog.draw(&mut buf,w,h,font);
+            return buf.present().map_err(|e| e.to_string());
+        }
         #[cfg(feature = "password-edit")]
         if let Some(field) = &mut self.field {
             field.draw(&mut buf, w, h, font, &self.error, self.focused);

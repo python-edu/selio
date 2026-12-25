@@ -18,6 +18,7 @@ impl Drop for PasswordList {
 
 impl Picker {
     pub(super) fn busy(&self) -> bool {
+        if self.updater.as_ref().is_some_and(super::updater::Updater::busy) { return true; }
         #[cfg(feature = "password-edit")]
         if self.field.as_ref().is_some_and(super::field::Field::busy) { return true; }
         #[cfg(feature = "password-edit")]
@@ -26,6 +27,7 @@ impl Picker {
     }
 
     pub(super) fn poll_background(&mut self, el: &ActiveEventLoop) {
+        self.poll_update();
         #[cfg(feature = "password-edit")]
         self.poll_field();
         #[cfg(feature = "password-edit")]

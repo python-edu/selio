@@ -165,4 +165,18 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\password-edit\install.ps1 
 
 For removal use the corresponding uninstall.ps1. Alt+P registration, Start menu and login startup integration are retained. The readonly archive is installed the same way after separate extraction. The -Binary switch uses the executables in the chosen package directly.
 
-Neither installer changes the configuration or password stores. To check for future versions manually, use `ssh mygit 'cat ~/selio/releases/latest.toml'`. Download the indicated version and verify checksums. Automatic updating and independent release signatures are deferred.
+Neither installer changes the configuration or password stores. To check for future versions manually, use `ssh mygit 'cat ~/selio/releases/latest.toml'`. Download the indicated version and verify checksums. The new on-demand GUI updater is described below; independent release signatures remain deferred.
+
+## 6. On-demand GUI updates
+
+No server changes are needed: the client uses `/selio/latest.toml`, the version directory named by the manifest, its SHA256SUMS and the corresponding package. Keep published releases immutable and increment the numeric Cargo package version before packaging a new release. Publish on the existing server using `publish-release selio` after the existing release preparation. The update client will not install the same or any older version. The current development version remains 0.2.0; install this change from source on both computers first.
+
+Manual acceptance tests (on both Linux and Windows, both variants):
+- Open Set / Update with the current 0.2.0 publication: expect no newer version. Disconnect from the server and verify the error is displayed in the GUI; regular Selio functions still work.
+- Check from a development executable; it may check for updates, but must refuse to replace the user installation.
+- Use a separate compatible test distribution, or the next real release (never overwrite 0.2.0). Build a newer package with matching RELEASE.txt. Configure `update_source` for the test distribution if needed. Verify the available version and selected variant; cancel at the offer, during download, and after verification. None of these actions may replace the installed executable.
+- Deliberately alter a test archive after writing SHA256SUMS, or set a wrong RELEASE.txt variant in a test package and recompute its checksum. Installation must not be offered.
+- Restore the correct test package, download and confirm installation. On Linux reopen from ~/.local/bin/selio; on Windows wait for the helper's result dialog and verify Alt+P. Check that the selected feature variant and settings are unchanged.
+- Windows: attempt installation with another installed picker or clipboard-owner process active. Expect refusal and the old installation to remain usable; close the picker or let the clipboard owner expire and retry. If installation fails, follow the helper message (which retains backups if rollback cannot be completed).
+
+HTTP and its SHA-256 list do not authenticate the publisher. Use only a trusted source; the update dialog explicitly marks unsigned releases. GitHub Releases integration and independent signatures are separate future tasks.

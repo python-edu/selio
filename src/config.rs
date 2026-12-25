@@ -32,6 +32,9 @@ fn exclusion_template(text: &str) -> io::Result<String> {
     if !doc.contains_key("gui_scale") && !result.lines().any(|l| l.trim_start().starts_with("# gui_scale =")) {
         result.push_str("\n# GUI scale multiplier (Linux default 0.85, Windows 1.0). Restart Selio after changing.\n# gui_scale = 1.0\n");
     }
+    if !doc.contains_key("update_source") && !result.lines().any(|l| l.trim_start().starts_with("# update_source =")) {
+        result.push_str("\n# Update distribution base URL (manual check only).\n# update_source = \"http://software.lan/selio\"\n");
+    }
     Ok(result)
 }
 fn valid_name(name: &str) -> bool {
@@ -123,6 +126,30 @@ fn parse_gui_scale(text: &str) -> io::Result<f64> {
         .ok_or_else(|| io::Error::other("gui_scale must be between 0.5 and 2.0"))
 }
 pub fn gui_scale() -> io::Result<f64> { parse_gui_scale(&read()?) }
+fn parse_update_source(text: &str) -> io::Result<String> {
+    let doc = parse(text)?;
+    let source = match doc.get("update_source") {
+        None => "http://software.lan/selio",
+        Some(v) => v.as_str().ok_or_else(|| io::Error::other("Expected update source URL"))?,
+    }.trim_end_matches('/');
+    let tail = source.strip_prefix("http://").or_else(|| source.strip_prefix("https://"))
+        .ok_or_else(|| io::Error::other("Expected HTTP(S) update source"))?;
+    if tail.is_empty() || tail.starts_with('/') || source.len() > 200
+        || !tail.bytes().all(|c| c.is_ascii_alphanumeric() || b".-_:/".contains(&c)) {
+        return Err(io::Error::other("Invalid update source URL"));
+    }
+    Ok(source.into())
+}
+pub fn update_source() -> io::Result<String> { parse_update_source(&read()?) }
+#[test]
+fn update_source_configuration() {
+    assert_eq!(parse_update_source("").unwrap(), "http://software.lan/selio");
+    assert_eq!(parse_update_source("update_source = 'http://10.0.1.51:8088/selio/'").unwrap(), "http://10.0.1.51:8088/selio");
+    for url in ["file:///tmp/selio", "http://", "http://user@host/selio", "http://host/?x=1"] {
+        assert!(parse_update_source(&format!("update_source = '{url}'")).is_err());
+    }
+}
+
 #[test]
 fn gui_scale_configuration() {
     assert_eq!(parse_gui_scale("").unwrap(), default_gui_scale());

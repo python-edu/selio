@@ -6,7 +6,7 @@ impl Picker {
         if matches!(page, Root | Editor) { self.default_editor = selio::config::system_editor_label(); }
         self.reset_page(Page::Settings(page));
         self.entries = match page {
-            Root => vec!["Editor".into(), "Hidden files".into(), "Hidden directories".into(), "Excluded directories".into(), "Use exclusions".into(), "Password manager".into(), "Restore all defaults".into()],
+            Root => vec!["Editor".into(), "Hidden files".into(), "Hidden directories".into(), "Excluded directories".into(), "Use exclusions".into(), "Password manager".into(), "Update".into(), "Restore all defaults".into()],
             RestoreDefaults => vec!["Cancel".into(), "Confirm restore all defaults".into()],
             PasswordManager => vec!["auto".into(), "pass".into(), "gopass".into()],
             HiddenFiles | HiddenDirectories | UseExclusions => vec!["No".into(), "Yes".into()],
@@ -54,6 +54,7 @@ impl Picker {
         }
         let Some(entry) = self.cached.get(self.selected).cloned() else { return; };
         if page == CurrentExclusions { return; }
+        if page == Root && entry == "Update" { self.open_update(); return; }
         if page == Root { self.settings_page(match entry.as_str() { "Editor" => Editor, "Hidden files" => HiddenFiles, "Hidden directories" => HiddenDirectories, "Excluded directories" => Exclusions, "Password manager" => PasswordManager, "Restore all defaults" => RestoreDefaults, _ => UseExclusions }); return; }
         if page == RestoreDefaults {
             if entry == "Confirm restore all defaults" {

@@ -1,0 +1,174 @@
+//! Minimal update dialog; checking and downloading never change the installation.
+use super::{Picker, render::{self, ScaledFont}};
+use crate::update::{self, Prepared, Release};
+use std::{io, sync::{Arc, atomic::{AtomicBool, Ordering}}, thread::{self, JoinHandle}};
+use winit::{event::KeyEvent, event_loop::ActiveEventLoop, keyboard::{Key, NamedKey}};
+
+enum State {
+    Checking(JoinHandle<io::Result<Option<Release>>>),
+    Available(Release),
+    Downloading(JoinHandle<io::Result<Prepared>>),
+    Ready(Prepared),
+    Message(String),
+}
+
+pub(super) struct Updater {
+    source: String,
+    state: State,
+    cancel: Arc<AtomicBool>,
+}
+
+fn confirm_key(event: &KeyEvent, modifiers: winit::keyboard::ModifiersState) -> bool {
+    !event.repeat && modifiers.is_empty() && event.logical_key == Key::Named(NamedKey::Enter)
+}
+
+impl Updater {
+    pub(super) fn busy(&self) -> bool {
+        matches!(self.state, State::Checking(_) | State::Downloading(_))
+    }
+
+    fn action(&self) -> Option<&'static str> {
+        match self.state {
+            State::Available(_) => Some("Enter: Download"),
+            State::Ready(_) => Some("Enter: Install and close"),
+            _ => None,
+        }
+    }
+
+    pub(super) fn draw(&self, buf: &mut [u32], w: usize, h: usize, font: &ScaledFont) {
+        let px = |n: f32| (n * font.scale).round() as usize;
+        render::header_text(buf,w,h,font,px(20.0),"Set / Update",0xc5ad78);
+        if h >= px(48.0) { buf[px(46.0)*w..px(48.0)*w].fill(0x494c50); }
+        for (i,(label,value)) in [("Installed", update::VERSION), ("Variant",update::VARIANT), ("Source",&self.source)].into_iter().enumerate() {
+            let y = px(82.0 + 26.0*i as f32);
+            render::text(buf,w,h,font,px(20.0),y,label,0xa0a4aa);
+            render::text(buf,w,h,font,px(132.0),y,value,0xdddddd);
+        }
+        let status = if self.cancel.load(Ordering::Relaxed) { "Cancelling...".into() } else { match &self.state {
+            State::Checking(_) => "Checking for updates...".into(),
+            State::Available(r) => format!("Available: {}", r.version),
+            State::Downloading(_) => "Downloading and verifying...".into(),
+            State::Ready(p) => format!("Ready to install: {}", p.release.version),
+            State::Message(text) => text.clone(),
+        } };
+        render::text(buf,w,h,font,px(20.0),px(184.0),&status,0xc5ad78);
+        if matches!(self.state, State::Available(_) | State::Ready(_)) {
+            render::text(buf,w,h,font,px(20.0),px(214.0),"Unsigned release – use only a trusted source.",0xdfab80);
+        }
+        let top = h.saturating_sub(px(34.0));
+        if top < h { buf[top*w..(top+1)*w].fill(0x414449); }
+        let baseline = h.saturating_sub(px(12.0));
+        if let Some(action) = self.action() { render::text(buf,w,h,font,px(20.0),baseline,action,0x9acb8b); }
+        let back = if self.busy() { "Esc: Cancel" } else { "Esc: Back" };
+        render::text(buf,w,h,font,w.saturating_sub(px(20.0)+render::text_width(font,back)),baseline,back,0xaaaaaa);
+    }
+
+    fn clicked(&self, w: usize, h: usize, font: &ScaledFont, mouse: (f64,f64)) -> Option<bool> {
+        let px = |n: f32| (n * font.scale).round() as usize;
+        if mouse.1 < h.saturating_sub(px(34.0)) as f64 || mouse.1 >= h as f64 { return None; }
+        let back_x = w.saturating_sub(px(20.0)+render::text_width(font, if self.busy() { "Esc: Cancel" } else { "Esc: Back" }));
+        if mouse.0 >= back_x as f64 && mouse.0 < w as f64 { return Some(false); }
+        if let Some(action) = self.action() {
+            if mouse.0 >= px(20.0) as f64 && mouse.0 < (px(20.0)+render::text_width(font,action)) as f64 { return Some(true); }
+        }
+        None
+    }
+}
+
+impl Picker {
+    pub(super) fn open_update(&mut self) {
+        self.query.stop_drag();
+        let source = match selio::config::update_source() {
+            Ok(source) => source,
+            Err(e) => { self.error = crate::diagnostic::message("Invalid update source", &e); return; }
+        };
+        let url = source.clone();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let token = cancel.clone();
+        self.updater = Some(Updater { source, cancel, state: State::Checking(thread::spawn(move || update::check(&url, &token))) });
+    }
+
+    pub(super) fn poll_update(&mut self) {
+        let Some(dialog) = &mut self.updater else { return; };
+        let finished = match &dialog.state {
+            State::Checking(job) => job.is_finished(),
+            State::Downloading(job) => job.is_finished(),
+            _ => false,
+        };
+        if !finished { return; }
+        if dialog.cancel.load(Ordering::Relaxed) {
+            self.updater = None;
+            if let Some(w) = &self.window { w.request_redraw(); }
+            return;
+        }
+        dialog.state = match std::mem::replace(&mut dialog.state, State::Message(String::new())) {
+            State::Checking(job) => match job.join() {
+                Ok(Ok(Some(release))) => State::Available(release),
+                Ok(Ok(None)) => State::Message("No newer version available.".into()),
+                Ok(Err(e)) => {
+                    crate::diagnostic::record("Update check failed", Some(e.kind()));
+                    State::Message(format!("Check failed: {e}"))
+                },
+                Err(_) => State::Message("Update worker stopped.".into()),
+            },
+            State::Downloading(job) => match job.join() {
+                Ok(Ok(prepared)) => State::Ready(prepared),
+                Ok(Err(e)) => {
+                    crate::diagnostic::record("Update download failed", Some(e.kind()));
+                    State::Message(e.to_string())
+                },
+                Err(_) => State::Message("Update worker stopped.".into()),
+            },
+            state => state,
+        };
+        if let Some(w) = &self.window { w.request_redraw(); }
+    }
+
+    fn update_action(&mut self, el: &ActiveEventLoop) {
+        let Some(mut dialog) = self.updater.take() else { return; };
+        dialog.state = match dialog.state {
+            State::Available(release) => {
+                let token = dialog.cancel.clone();
+                State::Downloading(thread::spawn(move || update::prepare(release, &token)))
+            },
+            State::Ready(prepared) => match update::install(prepared) {
+                Ok(()) => { el.exit(); return; }
+                Err(e) => {
+                    crate::diagnostic::record("Installation failed", Some(e.kind()));
+                    State::Message(format!("Installation failed: {e}"))
+                },
+            },
+            state => state,
+        };
+        self.updater = Some(dialog);
+    }
+
+    pub(super) fn update_key(&mut self, event: &KeyEvent, el: &ActiveEventLoop) {
+        if self.modifiers == winit::keyboard::ModifiersState::CONTROL && matches!(&event.logical_key, Key::Character(c) if c.eq_ignore_ascii_case("q")) {
+            if self.updater.as_ref().is_some_and(Updater::busy) { self.close_update(); } else { el.exit(); }
+        } else if self.modifiers.is_empty() && event.logical_key == Key::Named(NamedKey::Escape) {
+            self.close_update();
+        } else if confirm_key(event, self.modifiers) {
+            self.update_action(el);
+        }
+    }
+
+    pub(super) fn close_update(&mut self) {
+        // Keep a cancelled worker alive until it has stopped and cleaned its staging files.
+        if let Some(dialog) = &self.updater {
+            if dialog.busy() { dialog.cancel.store(true, Ordering::Relaxed); return; }
+        }
+        self.updater = None;
+    }
+
+    pub(super) fn update_click(&mut self, el: &ActiveEventLoop) {
+        let (Some(dialog), Some(w)) = (&self.updater, &self.window) else { return; };
+        let size = w.inner_size();
+        let font = ScaledFont { font: &self.font, scale: (w.scale_factor()*self.gui_scale) as f32 };
+        match dialog.clicked(size.width as usize, size.height as usize, &font, self.mouse) {
+            Some(true) => self.update_action(el),
+            Some(false) => self.close_update(),
+            None => {},
+        }
+    }
+}
