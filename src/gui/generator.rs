@@ -1,50 +1,45 @@
 //! Two-row generator form; no store access.
-use super::{Key, NamedKey, ModifiersState, render::{ScaledFont, text, text_width, text_width_at, text_row_at}};
+use super::{Key, NamedKey, ModifiersState, render::{ScaledFont, text, text_width_at, text_row_at}, text_edit::{TextEdit, Input, Area, Pointer}};
 use selio::generator::Options;
 use winit::event::KeyEvent;
 
 pub(super) struct Generator {
     options: Options,
-    length: String,
+    inputs: [TextEdit; 3],
     focus: usize,
-    replace: bool,
 }
 impl Generator {
-    pub(super) fn new(options: Options) -> Self {
-        Self { length: options.length.to_string(), options, focus: 0, replace: true }
+    pub(super) fn new(mut options: Options) -> Self {
+        let mut length = TextEdit::new(options.length.to_string());
+        length.select_all();
+        let include = TextEdit::new(std::mem::take(&mut options.include));
+        let exclude = TextEdit::new(std::mem::take(&mut options.exclude));
+        Self { inputs: [length, include, exclude], options, focus: 0 }
     }
-    fn input(&mut self) -> Option<&mut String> {
-        match self.focus { 0 => Some(&mut self.length), 4 => Some(&mut self.options.include), 5 => Some(&mut self.options.exclude), _ => None }
+    fn input_index(focus: usize) -> Option<usize> {
+        match focus { 0 => Some(0), 4 => Some(1), 5 => Some(2), _ => None }
     }
+
     pub(super) fn key(&mut self, event: &KeyEvent, modifiers: ModifiersState) -> Result<Option<String>, &'static str> {
         let named = |key| event.logical_key == Key::Named(key);
-        let ctrl = |s: &str| modifiers == ModifiersState::CONTROL && matches!(&event.logical_key, Key::Character(c) if c.eq_ignore_ascii_case(s));
         if named(NamedKey::Enter) && modifiers.is_empty() && !event.repeat {
-            self.options.length = self.length.parse().map_err(|_| "Invalid length")?;
+            self.options.length = self.inputs[0].parse().map_err(|_| "Invalid length")?;
+            self.options.include = self.inputs[1].as_str().to_owned();
+            self.options.exclude = self.inputs[2].as_str().to_owned();
             return self.options.generate().map(Some).map_err(|_| "Cannot generate: check length, character sets or system randomness");
         }
         if named(NamedKey::Tab) && (modifiers.is_empty() || modifiers == ModifiersState::SHIFT) {
+            self.stop_drag();
+            if let Some(i) = Self::input_index(self.focus) { self.inputs[i].deselect(); }
             self.focus = (self.focus + if modifiers == ModifiersState::SHIFT { 5 } else { 1 }) % 6;
-            self.replace = true;
+            if let Some(i) = Self::input_index(self.focus) { self.inputs[i].select_all(); }
         } else if (1..=3).contains(&self.focus) {
-            if (named(NamedKey::Space) || matches!(&event.logical_key, Key::Character(c) if c.as_str() == " ")) && modifiers.is_empty() && !event.repeat { self.options.enabled[Self::group(self.focus)] ^= true; }
-        } else if ctrl("a") { self.replace = true; }
-        else if named(NamedKey::Backspace) || named(NamedKey::Delete) {
-            let replace = self.replace;
-            if let Some(s) = self.input() { if replace { s.clear(); } else { s.pop(); } }
-            self.replace = false;
-        } else {
-            let pasted;
-            let value = if ctrl("v") && !event.repeat {
-                pasted = selio::clipboard::paste().map_err(|_| "Clipboard unavailable")?;
-                Some(pasted.as_str())
-            } else { event.text.as_deref().filter(|s| super::accepts_text(modifiers, s)) };
-            if let Some(value) = value {
-                if value.contains(['\0','\r','\n']) || (self.focus == 0 && !value.chars().all(|c| c.is_ascii_digit())) { return Ok(None); }
-                let replace = self.replace;
-                if let Some(s) = self.input() { if replace { s.clear(); } s.push_str(value); }
-                self.replace = false;
+            if (named(NamedKey::Space) || matches!(&event.logical_key, Key::Character(c) if c.as_str() == " ")) && modifiers.is_empty() && !event.repeat {
+                self.options.enabled[Self::group(self.focus)] ^= true;
             }
+        } else if let Some(i) = Self::input_index(self.focus) {
+            let input = if i == 0 { Input::Digits } else { Input::Single };
+            self.inputs[i].key(event, modifiers, input, true)?;
         }
         Ok(None)
     }
@@ -55,17 +50,45 @@ impl Generator {
         [(76.,20.,140.,50.), (150.,20.,270.,50.), (275.,20.,375.,50.), (380.,20.,width-20.,50.),
          (84.,60.,half-10.,90.), (half+82.,60.,width-20.,90.)]
     }
-    pub(super) fn click(&mut self, mouse: (f64,f64), width: f64, scale: f64) {
-        let (x,y) = (mouse.0/scale, mouse.1/scale);
-        for (i,(l,t,r,b)) in Self::bounds(width/scale).into_iter().enumerate() {
-            if x >= l && x < r && y >= t && y < b {
-                self.focus = i; self.replace = true;
-                if (1..=3).contains(&i) { self.options.enabled[Self::group(i)] ^= true; }
-                break;
-            }
-        }
+    fn area(control: usize, width: usize, font: &ScaledFont) -> Area {
+        let px = |n: f64| (n * font.scale as f64).round() as usize;
+        let (l,t,r,b) = Self::bounds(width as f64/font.scale as f64)[control];
+        Area { left: px(l)+px(4.0), right: px(r).min(width).saturating_sub(px(4.0)),
+            top: px(t), row_height: px(b).saturating_sub(px(t)).max(1), baseline: px(21.0), rows: 1 }
     }
-    pub(super) fn draw(&self, buf: &mut [u32], w: usize, h: usize, font: &ScaledFont, error: &str) {
+
+    pub(super) fn stop_drag(&mut self) {
+        for input in &mut self.inputs { input.stop_drag(); }
+    }
+
+    pub(super) fn pointer(&mut self, action: Pointer, mouse: (f64,f64), width: usize, font: &ScaledFont) -> bool {
+        if matches!(action, Pointer::Press(_)) {
+            self.stop_drag();
+            let scale = font.scale as f64;
+            let (x,y) = (mouse.0/scale, mouse.1/scale);
+            let Some(i) = Self::bounds(width as f64/scale).iter().position(|&(l,t,r,b)| x >= l && x < r && y >= t && y < b) else { return false; };
+            let old = self.focus;
+            if old != i { if let Some(index) = Self::input_index(old) { self.inputs[index].deselect(); } }
+            self.focus = i;
+            if (1..=3).contains(&i) {
+                self.options.enabled[Self::group(i)] ^= true;
+                return true;
+            }
+            let Some(i) = Self::input_index(i) else { return false; };
+            let area = Self::area(self.focus,width,font);
+            if area.right <= area.left { return true; }
+            let x = mouse.0.clamp(area.left as f64, (area.right-1) as f64);
+            let y = mouse.1.clamp(area.top as f64, (area.top+area.row_height-1) as f64);
+            if let Pointer::Press(extend) = action {
+                self.inputs[i].pointer(Pointer::Press(extend && old == self.focus),(x,y),area,font,false);
+            }
+            return true;
+        }
+        let Some(i) = Self::input_index(self.focus) else { return false; };
+        let area = Self::area(self.focus,width,font);
+        self.inputs[i].pointer(action,mouse,area,font,false)
+    }
+    pub(super) fn draw(&mut self, buf: &mut [u32], w: usize, h: usize, font: &ScaledFont, error: &str, focused: bool) {
         let px = |n: f64| (n * font.scale as f64).round() as usize;
         let width = w as f64 / font.scale as f64;
         let half = width/2.;
@@ -76,7 +99,7 @@ impl Generator {
         for (i,(l,t,r,b)) in Self::bounds(width).into_iter().enumerate() {
             let (l,t,r,b) = (px(l).min(w),px(t).min(h),px(r).min(w),px(b).min(h));
             if r <= l || b <= t { continue; }
-            let bg = if self.focus == i { 0x465747 } else { 0x2b2e33 };
+            let bg = if self.focus == i && (1..=3).contains(&i) { 0x465747 } else { 0x2b2e33 };
             for y in t..b { buf[y*w+l..y*w+r].fill(bg); }
             if (1..=3).contains(&i) {
                 let enabled = self.options.enabled[Self::group(i)];
@@ -103,12 +126,10 @@ impl Generator {
                 text_row_at(buf,w,h,font,l+px(24.),t+px(21.),&label,0xf0f0f0,&[],0,14.0);
                 continue;
             }
-            let value = match i { 0 => &self.length, 4 => &self.options.include, _ => &self.options.exclude };
-            let mut shown = value.as_str();
-            if matches!(i,0|4|5) {
-                while text_width(font,shown) > r.saturating_sub(l+px(8.)) && !shown.is_empty() { shown = &shown[shown.chars().next().unwrap().len_utf8()..]; }
+            if let Some(index) = Self::input_index(i) {
+                let area = Self::area(i,w,font);
+                self.inputs[index].draw(buf,w,h,font,area,false,focused && self.focus == i);
             }
-            text(buf,w,h,font,l+px(4.),t+px(21.),shown,0xf0f0f0);
         }
         let hints = [("Tab:", " navigate"), ("Space:", " toggle"), ("Enter:", " generate"), ("Esc:", " cancel")];
         let total: usize = hints.iter().map(|(key, action)| text_width_at(font,key,12.0) + text_width_at(font,action,12.0)).sum();
@@ -122,5 +143,24 @@ impl Generator {
             x += text_width_at(font,action,12.0) + gap;
         }
         if !error.is_empty() { text(buf,w,h,font,px(20.),px(165.),error,0xefc36b); }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn generator_text_inputs() {
+        let mut g = Generator::new(Options::default());
+        assert!(g.inputs[0].insert("25", Input::Digits));
+        assert_eq!(g.inputs[0].as_str(),"25");
+        assert!(!g.inputs[0].insert("a", Input::Digits));
+        let include = &mut g.inputs[1];
+        assert!(include.insert("ą🦀z", Input::Single));
+        include.navigate(NamedKey::ArrowLeft, true, false, false);
+        assert!(include.insert("!", Input::Single));
+        assert_eq!(include.as_str(),"ą🦀!");
+        assert!(!include.insert("\n", Input::Single));
+        assert!(g.inputs[2].is_empty());
     }
 }

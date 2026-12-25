@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+- Harden Windows compatibility: case-insensitive directory exclusions, release ordinary clipboard owners, retry temporary clipboard contention for secret expiry, hide password copy subprocess consoles and reject installation while the installed picker is active.
+
+- Add confirmed non-recursive deletion of one selected Passwords entry via Ctrl+Delete or the footer action in password-edit builds. Preserve the query and refresh from the same manager.
+
+- Simplify footers across the picker: count data results only, show meaningful input actions and highlight exclusion status.
+
+- Enable directory exclusions by default, retaining explicit disabled settings and existing directory lists.
+
+- Preserve the Files search query when selecting a new location. Show the enabled state of directory exclusions in their menu and list.
+
+- Use the same drag-release handling in all text editors and avoid the unused pointer variant in readonly builds.
+
+- Consolidate all editable inputs into a shared Unicode-aware text editor with cursor navigation, mouse and keyboard selection, clipboard shortcuts, insertion/deletion and scrolling. Keep Files path-copy fallback, generator validation and notes editing; protect copied managed values through the expiring clipboard owner.
+
+- Enable Ctrl+V in all picker search and settings inputs, not only manual editor configuration.
+
+- Share the location picker and Ctrl+D between Linux and Windows; list Linux root, home and mounted storage.
+
+- Cycle through matching editor paths with Tab / Shift+Tab and descend into directories; refine the Windows drive icon with a smaller, anti-aliased outline without a filled background.
+
 - Support Ctrl+V and Tab path completion in Set / Editor / Enter manually, including native Windows executable paths with spaces and backslashes.
 
 - Windows: preserve the default Files start scope and allow switching drives via the header drive icon or Ctrl+D, including mapped network drives. Report root scan errors reliably in the GUI.

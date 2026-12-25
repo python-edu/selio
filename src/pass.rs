@@ -125,6 +125,8 @@ impl Manager {
         if let Self::Pass(root) = self { command.env("PASSWORD_STORE_DIR", root); }
         #[cfg(unix)]
         { use std::os::unix::process::CommandExt; command.process_group(0); }
+        #[cfg(windows)]
+        { use std::os::windows::process::CommandExt; command.creation_flags(0x08000000); }
         command.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn()
     }
     pub fn copy(&self, identifier: &str) -> io::Result<()> {
@@ -145,6 +147,8 @@ impl Manager {
                 cmd
             }
         };
+        #[cfg(windows)]
+        { use std::os::windows::process::CommandExt; command.creation_flags(0x08000000); }
         let output = command.stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null()).output()?;
         if !output.status.success() { return Err(io::Error::other("Password decryption failed")); }
         let text = std::str::from_utf8(&output.stdout).map_err(|_| io::Error::other("Invalid secret encoding"))?;
@@ -160,6 +164,8 @@ fn capture(mut command: Command, cancel: &impl Fn() -> bool) -> io::Result<Strin
         .stdout(std::process::Stdio::piped());
     #[cfg(unix)]
     { use std::os::unix::process::CommandExt; command.process_group(0); }
+    #[cfg(windows)]
+    { use std::os::windows::process::CommandExt; command.creation_flags(0x08000000); }
     let mut child = command.spawn()?;
     let mut stdout = child.stdout.take().expect("piped stdout");
     let reader = std::thread::spawn(move || {

@@ -26,11 +26,23 @@ Check for an existing binding, then run `i3 -C -c ~/.config/i3/config && i3-msg 
 
 ### Editor configuration
 
-Choose Set → Editor → Enter manually. Ctrl+V pastes a single-line command or a copied executable path (including Windows backslashes and spaces). Tab completes the path up to a common prefix and shows matching names if ambiguous; type more characters and press Tab again. Complete the executable path before adding arguments. Use double quotes around paths followed by arguments. Enter saves the command; Escape cancels.
+All editable text inputs (search, settings, password values, notes and generator fields) share cursor and selection controls:
+
+- Left/Right and Home/End move the cursor; Shift with movement selects text. Click to position the cursor or drag to select.
+- Ctrl+A selects all, Ctrl+C copies the selection, Ctrl+X cuts it and Ctrl+V inserts or replaces the selection. Backspace/Delete remove text before/after the cursor or remove the selection.
+- Long inputs scroll to keep the cursor visible. Unicode grapheme clusters (including combining marks and emoji sequences) are edited without splitting them; text is not normalized.
+- Up/Down still navigate search results. In multiline notes they move between lines; Ctrl+Home/End move to the start/end of the document.
+- In Files, Ctrl+C with no text selection retains its original action: copy the selected result's full path and close. Ctrl+D continues to choose a location on both desktops.
+
+Copies/cuts from password management values and generator inputs use the secret clipboard owner (45-second expiry if unchanged), including when a password is masked. Copying is explicit; clipboard history outside Selio remains outside its control.
+
+Choose Set → Editor → Enter manually. Ctrl+V pastes a single-line command or a copied executable path (including Windows backslashes and spaces). Tab fills a matching path; for multiple matches, Tab and Shift+Tab cycle through them, even with no typed filename after a directory separator. Press Enter on a directory to open its completion list, or type the next separator and use Tab. A unique directory already includes its trailing separator, so Tab can immediately continue inside it. Complete the executable path before adding arguments. Use double quotes around paths followed by arguments. Enter saves an executable command; Escape cancels.
 
 ### File search
 
-Files starts in the working directory on both platforms. On Windows, click the drive icon in the top-right corner of Files (or press Ctrl+D) from any directory to list assigned drive letters, including mapped network drives. Select a drive with Enter or a click; only that drive is searched. Escape from the drive list restores the previous scope and query. Alt+Up navigates to the parent directory as before. Returning to Files within the same session restores the previous scope.
+Files starts in the working directory on both platforms. Click the drive icon in the top-right corner of Files (or press Ctrl+D) from any directory to list assigned drive letters (Windows), including mapped network drives, or root, home and mounted storage (Linux). Select a location with Enter or a click; the original file search query is applied to the new scope. Typing in the location list only filters locations. Escape restores the previous scope and query. Alt+Up navigates to the parent directory as before. Returning to Files within the same session restores the previous scope.
+
+Directory exclusions are enabled by default, including after factory reset. Add exact directory names (not paths) in Set → Excluded directories. Set → Use exclusions → No explicitly disables filtering (saved as `use_exclusions = false`); Yes enables it again. Existing configurations without an active value use the new default, while an explicit false is preserved. Hidden directory filtering is independent. Enabled exclusions skip matching directory names and their entire subtrees at every scanned level (case-insensitive on Windows, case-sensitive on Linux). The exclusions menu and current list display whether filtering is enabled. Menu and input footers show actions or relevant status, not option counts; actual data lists show matching result counts. Re-enter Files to start a new scan with the changed configuration.
 
 ### Password manager
 
@@ -39,6 +51,10 @@ The selection is saved as `password_manager` in `config.toml` and applies
 when opening Passwords again, including the existing `selio pass` CLI.
 Auto prefers Gopass when installed. Gopass lists its configured stores;
 Selio copies decrypted values through its native clipboard module.
+
+### Delete a password entry
+
+In the `password-edit` build, select an existing entry in Passwords and press Ctrl+Delete (or click the footer hint). The confirmation shows the full identifier. Enter or the delete action removes only that entry; Esc or cancel leaves it unchanged. The search query is preserved and the list is refreshed from the same manager. Ordinary Delete still edits the search text. Deletion works for existing paths of any depth; ambiguous paths are refused. Pass/Gopass perform the deletion without decrypting the value, and earlier revisions may remain in Git. The read-only build has no deletion action.
 
 ### Manage passwords
 
@@ -52,7 +68,7 @@ password_fields = ["password", "user", "email", "url", "token", "notes"]
 ```
 
 - The `password` field starts masked. Click the eye to toggle visibility. Ctrl+G opens the generator. Graphical checkboxes show enabled groups; click a group to toggle it. Tab / Shift+Tab move between controls, Space toggles a group, Enter replaces the editor value without saving, and Esc returns unchanged.
-- Other fields display plain text. Ctrl+V pastes and Ctrl+A selects all. Enter saves a single line. In `notes`, Enter adds a line and Ctrl+S saves.
+- Other fields display plain text and use the same text editing controls. Enter saves a single line. In `notes`, Enter adds a line and Ctrl+S saves.
 - To overwrite, press Enter again at the prompt. Esc dismisses the prompt or cancels editing. Wait for a submitted save to finish.
 - A failed read or unexpected multiline value blocks editing. Reopen management after an external change. Test writes only in a disposable store.
 

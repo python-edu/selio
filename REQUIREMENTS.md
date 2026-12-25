@@ -41,13 +41,15 @@ Volume, Wi-Fi, Bluetooth, clipboard history and window switching are deferred.
 
 Whitespace-separated terms use AND matching across the full candidate path, in any order. Rank by the weakest matching term: exact match, prefix, word-boundary substring, inside-word substring. Highlight all matching fragments. Natural numeric sorting; deterministic ties. Configurable case sensitivity and optional fuzzy matching. Responsive, cancellable file search in configured roots, with exclusions. Never follow directory symlink cycles. Reuse all previous matches when a query narrows, including matches outside the visible result limit; include newly discovered entries and fall back to a full search when necessary. Idle search workers must sleep. Linux virtual system directories are excluded independently of user exclusions.
 
-Windows file search must support all drive letters assigned to the current session, including mapped network drives and removable media. Enumerate drives without scanning them; scan only the selected scope. Keep the default working-directory navigation on both platforms. Allow changing drives from any Windows file scope using a drive icon on the right of the scope header, and report inaccessible roots in the GUI. Linux navigation remains unchanged.
+Windows file search must support all drive letters assigned to the current session, including mapped network drives and removable media. Enumerate drives without scanning them; scan only the selected scope. Keep the default working-directory navigation on both platforms. Allow changing drives from any Windows file scope using a drive icon on the right of the scope header, and report inaccessible roots in the GUI. Linux uses the same icon and Ctrl+D to list root, home and mounted storage locations. Preserve the file query when choosing or cancelling a location; use a separate query to filter locations.
 
 ## Configuration
 
 One schema and one TOML configuration per installation: built-in defaults, generated commented configuration for manual editing, and interactive selection of supported values. Interactive edits preserve unrelated settings and comments. Validate changes, apply immediately where possible, support per-setting and full reset. Report settings requiring restart.
 
-Manual editor configuration supports single-line clipboard paste and Tab completion of local filesystem paths, including native Windows paths with spaces and backslashes. Keep explicit executable argument arrays and report clipboard or path errors in the GUI.
+All editable text inputs share cursor navigation (Left/Right, Home/End), mouse hit testing and drag selection, Shift selection, Ctrl+A/C/X/V, insertion/replacement and Backspace/Delete. Support Unicode grapheme boundaries without normalization, clipped rendering with a visible caret and selection, and scrolling for long values. Preserve Up/Down result navigation and refresh results only when the query changes. Notes retain multiline navigation and Ctrl+S; generator inputs and password values retain their own validation. Files Ctrl+C copies the full selected result path when no text is selected. Explicit copies/cuts of managed values and generator text use the secret clipboard expiry mechanism.
+
+Manual editor configuration supports single-line clipboard paste and Tab completion of local filesystem paths, including native Windows paths with spaces and backslashes. Cycle ambiguous matches in both directions and allow directory navigation from completion. Keep explicit executable argument arrays and report clipboard or path errors in the GUI.
 
 ## Passwords
 
@@ -60,7 +62,7 @@ Manual editor configuration supports single-line clipboard paste and Tab complet
 - Default to ASCII, with only alphanumeric characters enabled by default. The alphanumeric group contains ASCII lowercase, uppercase and digits, with at least one of each when selected. Selected groups must be represented; reject impossible combinations. Character sets, defaults and length are configurable in TOML. Include accepts explicit Unicode characters; Exclude removes characters from the allowed pool. Do not derive character sets from the system locale or normalize entered secrets. Length counts Unicode scalar values, from 1 to 1024. Exclude takes precedence over Include. Reject impossible selections in the GUI.
 - Search groups and individual entries; copy individual values without exposing other fields.
 - Support Pass and Gopass through independent adapters. Do not require migration or re-encryption for initial testing.
-- Two family users have individual GPG keys and passphrases; shared entries encrypted for both recipients. Both desktop users may add, edit and delete. Android uses server-enforced read-only Git credentials and has no mutation actions.
+- Two family users have individual GPG keys and passphrases; shared entries encrypted for both recipients. Both desktop users may add, edit and delete. The password-edit build can delete one exact selected Passwords entry via Ctrl+Delete or its footer action, after a separate confirmation showing the full identifier. Never delete recursively or decrypt for deletion; refresh the list with the existing query, and keep ordinary Delete for text editing. The read-only build has no delete action. Android uses server-enforced read-only Git credentials and has no mutation actions.
 - Use existing private Git server; handle conflicts without silent overwrites. Never commit plaintext.
 - Delegate cryptography to established implementations. No secrets in arguments, logs, search history, configuration or persistent clipboard history. Selio owns clipboard handling; document OS clipboard limitations.
 - Support secure temporary unlocking and automatic locking. Biometric or hardware-backed unlocking where supported and verified. Never store a master passphrase in TOML.
@@ -76,12 +78,12 @@ Stable Rust, minimal dependencies, committed lockfile, pinned toolchain once ver
 
 - On Linux, launch known terminal editors in a terminal emulator, including for extensionless text files and TeX sources. Settings must offer a confirmed restore of all configuration defaults.
 
-- Directory exclusions are disabled by default, including after factory reset. Prefer the user-selected terminal for terminal editors. Escape cancels an active password-copy process without stopping the shared GPG agent.
+- Directory exclusions are enabled by default, including after factory reset. An explicit false disables them; hidden directory filtering is independent. Display their enabled state in the exclusions menu and list; show counts only for data lists, not menu options or input screens; when enabled, prune matching directory names and their subtrees during scanning (case-insensitive on Windows). Prefer the user-selected terminal for terminal editors. Escape cancels an active password-copy process without stopping the shared GPG agent.
 
 ## Clipboard
 
 - Use one native clipboard module for paths, text and passwords, without xclip, xsel or wl-copy.
-- Support X11 and Wayland; report unsupported clipboard access in the GUI or log.
+- Support X11 and Wayland; report unsupported clipboard access in the GUI or log. Retry temporary clipboard contention during secret expiry; ordinary Windows text copying does not need a persistent owner process.
 - For copy operations, password providers only decrypt and Selio manages the clipboard. Transfer secrets through private pipes, never command arguments or files.
 - Clear copied passwords after 45 seconds if still present; never intentionally clear a different clipboard value.
 - Keep clipboard ownership after the picker closes; release obsolete owners and cancel pending operations.

@@ -43,6 +43,46 @@ impl Manager {
         cmd
     }
 
+    fn delete_command(&self, id: &str) -> Command {
+        let mut cmd = self.field_command();
+        // Force bypasses the backend prompt only after Selio's own confirmation.
+        // Never request recursive removal, and pass exactly one identifier.
+        cmd.args(["rm", "-f", "--", id]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+        cmd
+    }
+
+    fn delete_entry_with(&self, id: &str, run: impl FnOnce(Command) -> io::Result<()>) -> io::Result<Vec<String>> {
+        // Deletion also supports legacy paths. Reject ambiguous paths, not just
+        // directory traversal. Gopass accepts patterns in some commands.
+        if !valid_identifier(id) || id.contains('\\')
+            || (matches!(self, Self::Gopass) && id.contains(['*', '?', '[', ']']))
+            || (cfg!(windows) && id.split('/').any(|p| p.ends_with(['.', ' ']) || p.contains([':', '*', '?', '"', '<', '>', '|'])))
+        {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "Invalid entry"));
+        }
+        match self {
+            Self::Pass(root) => validate_entry(root, id)?,
+            Self::Gopass if !self.entries()?.iter().any(|name| name == id) => {
+                return Err(io::Error::new(io::ErrorKind::NotFound, "Unknown entry"));
+            }
+            Self::Gopass => {}
+        }
+        run(self.delete_command(id))?;
+        let entries = self.entries()?;
+        // Some Pass failures can still result in a zero exit status.
+        if entries.iter().any(|name| name == id) {
+            return Err(io::Error::other("Entry still exists"));
+        }
+        Ok(entries)
+    }
+
+    /// Remove one exact existing entry, then return a fresh list without decrypting.
+    pub fn delete_entry(&self, id: &str) -> io::Result<Vec<String>> {
+        self.delete_entry_with(id, |mut cmd| {
+            if cmd.status()?.success() { Ok(()) } else { Err(io::Error::other("Entry deletion failed")) }
+        })
+    }
+
     pub fn read_field(&self, id: &str, cancel: &impl Fn() -> bool) -> io::Result<String> {
         validate(id)?;
         let mut cmd = self.field_command();
@@ -93,6 +133,54 @@ impl Manager {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn delete_arguments_are_exact_and_nonrecursive() {
+        let id = "legacy/żółć with space";
+        for manager in [Manager::Pass("test-store".into()), Manager::Gopass] {
+            let cmd = manager.delete_command(id);
+            let args = cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect::<Vec<_>>();
+            assert_eq!(args, ["rm", "-f", "--", id]);
+        }
+    }
+
+    #[test]
+    fn delete_requires_exact_file_and_checks_result() {
+        let dir = tempfile::tempdir().unwrap();
+        let manager = Manager::Pass(dir.path().into());
+        let target = dir.path().join("old/one.gpg");
+        std::fs::create_dir_all(dir.path().join("old/one")).unwrap();
+        std::fs::write(&target, b"dummy").unwrap();
+        std::fs::write(dir.path().join("old/one/keep.gpg"), b"dummy").unwrap();
+        std::fs::write(dir.path().join("old/other.gpg"), b"dummy").unwrap();
+        for id in ["old", "old/missing", "../one", "-old/one", "old/one/", "old\\one"] {
+            assert!(manager.delete_entry_with(id, |_| panic!("must not run")).is_err());
+        }
+        for id in ["old/*", "old/one?", "old/[one]", "old/../one", "old\\one"] {
+            assert!(Manager::Gopass.delete_entry_with(id, |_| panic!("must not run")).is_err());
+        }
+        assert!(manager.delete_entry_with("old/one", |_| Ok(())).is_err());
+        assert!(target.exists());
+        let entries = manager.delete_entry_with("old/one", |_| std::fs::remove_file(&target)).unwrap();
+        assert_eq!(entries, ["old/one/keep", "old/other"]);
+        assert!(!target.exists());
+        assert!(manager.delete_entry_with("old/one", |_| panic!("must not run")).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn delete_refuses_symlink() {
+        let dir = tempfile::tempdir().unwrap();
+        let other = tempfile::tempdir().unwrap();
+        std::fs::write(other.path().join("secret.gpg"), b"dummy").unwrap();
+        std::os::unix::fs::symlink(other.path(), dir.path().join("outside")).unwrap();
+        std::os::unix::fs::symlink(other.path().join("secret.gpg"), dir.path().join("alias.gpg")).unwrap();
+        let manager = Manager::Pass(dir.path().into());
+        for id in ["outside/secret", "alias"] {
+            assert!(manager.delete_entry_with(id, |_| panic!("must not run")).is_err());
+        }
+        assert!(other.path().join("secret.gpg").exists());
+    }
 
     #[test]
     fn exact_values() {

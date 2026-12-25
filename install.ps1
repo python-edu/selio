@@ -19,6 +19,12 @@ if ($Binary) {
 foreach ($name in @('selio.exe', 'selio-launcher.exe')) {
     if (-not (Test-Path (Join-Path $source $name))) { throw "Missing executable: $name" }
 }
+# An open picker or clipboard-owner process can lock the installed executable.
+# Do not terminate an operation or disable the launcher before reporting this.
+$installed = Join-Path $destination 'selio.exe'
+if (Get-Process selio -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $installed }) {
+    throw 'Close Selio, copy non-secret text to the clipboard or wait for password clipboard expiry, then retry installation.'
+}
 Get-Process selio-launcher -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $launcher } | Stop-Process
 New-Item -ItemType Directory -Force $destination | Out-Null
 foreach ($name in @('selio.exe', 'selio-launcher.exe')) {

@@ -20,12 +20,16 @@ impl Picker {
     pub(super) fn busy(&self) -> bool {
         #[cfg(feature = "password-edit")]
         if self.field.as_ref().is_some_and(super::field::Field::busy) { return true; }
+        #[cfg(feature = "password-edit")]
+        if self.deletion.as_ref().is_some_and(super::delete::Deletion::running) { return true; }
         self.password_list.is_some() || (self.search.is_some() && self.search_busy)
     }
 
     pub(super) fn poll_background(&mut self, el: &ActiveEventLoop) {
         #[cfg(feature = "password-edit")]
         self.poll_field();
+        #[cfg(feature = "password-edit")]
+        self.poll_delete();
         if let Some(receiver) = &self.password_list {
             use std::sync::mpsc::TryRecvError;
             match receiver.receiver.try_recv() {

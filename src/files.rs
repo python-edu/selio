@@ -17,6 +17,41 @@ pub fn logical_drives() -> io::Result<Vec<String>> {
     Ok(drive_roots(mask))
 }
 
+#[cfg(windows)]
+pub fn locations() -> io::Result<Vec<String>> { logical_drives() }
+
+#[cfg(not(windows))]
+pub fn locations() -> io::Result<Vec<String>> {
+    let mut roots = vec!["/".to_owned()];
+    if let Ok(path) = home() {
+        let path = path.to_string_lossy().into_owned();
+        if !roots.contains(&path) { roots.push(path); }
+    }
+    #[cfg(target_os = "linux")]
+    for path in mounted_locations(&std::fs::read_to_string("/proc/self/mountinfo")?) {
+        if !roots.contains(&path) { roots.push(path); }
+    }
+    Ok(roots)
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn mounted_locations(info: &str) -> Vec<String> {
+    let mut roots = std::collections::BTreeSet::new();
+    for line in info.lines() {
+        let Some((left, right)) = line.split_once(" - ") else { continue; };
+        let Some(raw) = left.split_whitespace().nth(4) else { continue; };
+        let Some(kind) = right.split_whitespace().next() else { continue; };
+        if matches!(kind, "proc" | "sysfs" | "tmpfs" | "devtmpfs" | "devpts" | "cgroup" | "cgroup2" | "overlay" | "squashfs" | "autofs" | "nsfs" | "mqueue" | "hugetlbfs" | "debugfs" | "tracefs" | "securityfs" | "pstore" | "configfs" | "fusectl" | "bpf" | "rpc_pipefs" | "binfmt_misc") { continue; }
+        // mountinfo escapes whitespace and literal backslashes with octal codes.
+        let path = raw.replace("\\040", " ").replace("\\011", "\t").replace("\\012", "\n").replace("\\134", "\\");
+        let p = Path::new(&path);
+        if path != "/" && !system_excluded(p) && !p.starts_with("/boot") && !p.starts_with("/snap") {
+            roots.insert(path);
+        }
+    }
+    roots.into_iter().collect()
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum EntryKind { File, Directory, Link, BrokenLink }
 
@@ -26,6 +61,21 @@ pub fn scan(root: &Path, output: SyncSender<(PathBuf, EntryKind)>) -> io::Result
     let hidden_directories = crate::config::hidden("hidden_directories")?;
     let use_exclusions = crate::config::use_exclusions()?;
     let exclusions = if use_exclusions { crate::config::exclusions()? } else { vec![] };
+    scan_with_options(root, output, hidden_files, hidden_directories, &exclusions)
+}
+
+fn excluded_name(name: &std::ffi::OsStr, exclusions: &[String]) -> bool {
+    if cfg!(windows) {
+        name.to_str().is_some_and(|name| exclusions.iter().any(|excluded| {
+            name.eq_ignore_ascii_case(excluded)
+                || (!name.is_ascii() || !excluded.is_ascii()) && name.to_lowercase() == excluded.to_lowercase()
+        }))
+    } else {
+        exclusions.iter().any(|excluded| name == std::ffi::OsStr::new(excluded))
+    }
+}
+
+fn scan_with_options(root: &Path, output: SyncSender<(PathBuf, EntryKind)>, hidden_files: bool, hidden_directories: bool, exclusions: &[String]) -> io::Result<()> {
     let mut pending = std::collections::VecDeque::from([root.to_path_buf()]);
     while let Some(dir) = pending.pop_front() {
         let children = match std::fs::read_dir(&dir) {
@@ -35,8 +85,9 @@ pub fn scan(root: &Path, output: SyncSender<(PathBuf, EntryKind)>) -> io::Result
         };
         for child in children.flatten() {
             let Ok(kind) = child.file_type() else { continue; };
-            if kind.is_dir() && exclusions.iter().any(|name| child.file_name() == std::ffi::OsStr::new(name)) { continue; }
-            let hidden = child.file_name().to_string_lossy().starts_with('.');
+            let name = child.file_name();
+            if kind.is_dir() && excluded_name(&name, exclusions) { continue; }
+            let hidden = name.to_string_lossy().starts_with('.');
             #[cfg(windows)]
             let hidden = hidden || { use std::os::windows::fs::MetadataExt; child.metadata().map(|m| m.file_attributes() & 2 != 0).unwrap_or(false) };
             if hidden && !(if kind.is_dir() { hidden_directories } else { hidden_files }) { continue; }
@@ -162,11 +213,50 @@ pub fn copy_path(path: &Path) -> io::Result<()> {
 mod tests {
     use super::*;
     #[test]
+    fn linux_mount_locations() {
+        let info = "1 0 8:1 / / rw - ext4 /dev/sda1 rw\n2 1 0:1 / /mnt/my\\040share rw - cifs //server/share rw\n3 1 0:2 / /proc rw - proc proc rw\n4 1 0:3 / /run rw - tmpfs tmpfs rw\n5 1 8:2 / /media/disk rw - ext4 /dev/sdb1 rw\n";
+        assert_eq!(mounted_locations(info), ["/media/disk", "/mnt/my share"]);
+    }
+    #[test]
     fn windows_drive_roots() {
         assert_eq!(drive_roots((1 << 2) | (1 << 3) | (1 << 22) | (1 << 25)),
             ["C:\\", "D:\\", "W:\\", "Z:\\"]);
         assert!(drive_roots(0).is_empty());
         assert!(drive_roots(1 << 26).is_empty());
+    }
+    #[test]
+    fn directory_exclusions_follow_platform_case_policy() {
+        let exclusions = ["site-packages".to_owned(), "żółć".to_owned()];
+        let matches = |name| excluded_name(std::ffi::OsStr::new(name), &exclusions);
+        assert!(matches("site-packages"));
+        assert!(!matches("site-packages-extra"));
+        assert_eq!(matches("SITE-PACKAGES"), cfg!(windows));
+        assert_eq!(matches("ŻÓŁĆ"), cfg!(windows));
+    }
+
+    #[test]
+    fn directory_exclusions_prune_nested_subtrees() {
+        let dir = tempfile::tempdir().unwrap();
+        for path in ["env/lib/site-packages/numpy.py", "project/site-packages/numpy.py", "project/site-packages-extra/numpy.py", "project/numpy.py", "site-packages"] {
+            let path = dir.path().join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, "").unwrap();
+        }
+        let scan = |exclusions: &[String]| {
+            let (tx, rx) = std::sync::mpsc::sync_channel(64);
+            scan_with_options(dir.path(), tx, false, false, exclusions).unwrap();
+            rx.into_iter().map(|(path, _)| path.strip_prefix(dir.path()).unwrap().to_path_buf()).collect::<Vec<_>>()
+        };
+        let all = scan(&[]);
+        assert!(all.contains(&PathBuf::from("env/lib/site-packages/numpy.py")));
+        assert!(all.contains(&PathBuf::from("project/site-packages/numpy.py")));
+        let filtered = scan(&["site-packages".into()]);
+        assert!(!filtered.contains(&PathBuf::from("env/lib/site-packages")));
+        assert!(!filtered.contains(&PathBuf::from("env/lib/site-packages/numpy.py")));
+        assert!(!filtered.contains(&PathBuf::from("project/site-packages/numpy.py")));
+        assert!(filtered.contains(&PathBuf::from("project/site-packages-extra/numpy.py")));
+        assert!(filtered.contains(&PathBuf::from("project/numpy.py")));
+        assert!(filtered.contains(&PathBuf::from("site-packages"))); // ordinary file, not directory
     }
     #[test]
     fn terminal_editor_detection() {

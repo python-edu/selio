@@ -4,6 +4,8 @@ use winit::{application::ApplicationHandler, event::{WindowEvent, ElementState, 
 use fontdue::{Font, FontSettings};
 
 mod render;
+mod text_edit;
+use text_edit::{TextEdit, Input, Effect, Pointer, Area};
 mod settings;
 mod editor;
 mod view;
@@ -14,13 +16,15 @@ mod management;
 mod field;
 #[cfg(feature = "password-edit")]
 mod generator;
+#[cfg(feature = "password-edit")]
+mod delete;
 use background::PasswordList;
 
 const HEADER_EXTRA: usize = 14;
 const ROW_TOP: usize = 74 + HEADER_EXTRA;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Page { Menu, Files, #[cfg(windows)] Drives, Passwords, Settings(SettingsPage), #[cfg(feature = "password-edit")] Manage }
+enum Page { Menu, Files, Drives, Passwords, Settings(SettingsPage), #[cfg(feature = "password-edit")] Manage }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum SettingsPage {
@@ -47,6 +51,8 @@ struct Picker {
     management: management::Browser,
     #[cfg(feature = "password-edit")]
     field: Option<field::Field>,
+    #[cfg(feature = "password-edit")]
+    deletion: Option<delete::Deletion>,
     window: Option<Rc<Window>>,
     surface: Option<softbuffer::Surface<Rc<Window>, Rc<Window>>>,
     font: Font,
@@ -57,13 +63,14 @@ struct Picker {
     default_editor: String,
     copy_result: Option<std::process::Child>,
     entries: Vec<String>,
-    query: String,
+    query: TextEdit,
     selected: usize,
     offset: usize,
     mouse: (f64, f64),
     error: String,
     page: Page,
     editors: std::collections::HashMap<String, Vec<String>>,
+    editor_completion: Option<editor::Completion>,
     file_root: Option<PathBuf>,
     saved_files: Option<(PathBuf, String)>,
     modifiers: ModifiersState,
@@ -85,7 +92,11 @@ fn accepts_text(modifiers: ModifiersState, text: &str) -> bool {
 }
 
 impl Drop for Picker {
-    fn drop(&mut self) { self.cancel_copy(); }
+    fn drop(&mut self) {
+        self.cancel_copy();
+        #[cfg(feature = "password-edit")]
+        self.finish_delete_on_drop();
+    }
 }
 impl Picker {
     fn cancel_copy(&mut self) {
@@ -94,8 +105,45 @@ impl Picker {
         }
     }
 
+    fn query_prompt(page: Page) -> &'static str {
+        match page {
+            Page::Settings(SettingsPage::ManualEditor) => "Command: ",
+            Page::Settings(SettingsPage::AddExclusion) => "Name: ",
+            _ => "Search: ",
+        }
+    }
+
+    fn query_area(page: Page, font: &render::ScaledFont, width: usize) -> Area {
+        let prompt = Self::query_prompt(page);
+        let px = |n: f32| (n * font.scale).round() as usize;
+        Area { left: px(28.0) + render::text_width(font, prompt), right: width.saturating_sub(px(28.0)),
+            top: px(54.0), row_height: px(24.0).max(1), baseline: px(18.0), rows: 1 }
+    }
+
+    fn query_pointer(&mut self, action: Pointer) -> bool {
+        if self.help || self.copy_result.is_some() { return false; }
+        let Some(window) = &self.window else { return false; };
+        let font = render::ScaledFont { font: &self.font, scale: (window.scale_factor()*self.gui_scale) as f32 };
+        let area = Self::query_area(self.page, &font, window.inner_size().width as usize);
+        let mut point = self.mouse;
+        if matches!(action, Pointer::Press(_)) {
+            let px = |n: f32| (n*font.scale).round() as usize;
+            if area.right > area.left && point.0 >= px(20.0) as f64 && point.0 < (window.inner_size().width as usize).saturating_sub(px(20.0)) as f64
+                && point.1 >= px(52.0) as f64 && point.1 < px(80.0) as f64 {
+                point.0 = point.0.clamp(area.left as f64,(area.right-1) as f64);
+                point.1 = point.1.clamp(area.top as f64,(area.top+area.row_height-1) as f64);
+            }
+        }
+        let handled = self.query.pointer(action, point, area, &font, false);
+        if handled && matches!(action, Pointer::Press(_)) && self.editor_completion.take().is_some() {
+            self.error.clear();
+        }
+        handled
+    }
+
     fn reset_page(&mut self, page: Page) {
         self.page = page;
+        self.editor_completion = None;
         self.query.clear(); self.selected = 0; self.offset = 0;
         self.entries.clear(); self.error.clear();
     }
@@ -149,7 +197,7 @@ impl Picker {
     }
     fn menu(&mut self) {
         if self.page == Page::Files {
-            self.saved_files = self.file_root.clone().map(|root| (root, self.query.clone()));
+            self.saved_files = self.file_root.clone().map(|root| (root, self.query.as_str().to_owned()));
         }
         self.password_list = None;
         self.search = None;
@@ -159,14 +207,14 @@ impl Picker {
         self.entries = menu_entries();
         self.refresh();
     }
-    #[cfg(windows)]
+
     fn show_drives(&mut self) {
-        let entries = match selio::files::logical_drives() {
+        let entries = match selio::files::locations() {
             Ok(entries) => entries,
-            Err(e) => { self.error = crate::diagnostic::message("Drive listing failed", &e); return; }
+            Err(e) => { self.error = crate::diagnostic::message("Location listing failed", &e); return; }
         };
         if self.page == Page::Files {
-            self.saved_files = self.file_root.clone().map(|root| (root, self.query.clone()));
+            self.saved_files = self.file_root.clone().map(|root| (root, self.query.as_str().to_owned()));
         }
         self.search = None;
         self.search_busy = false; self.count = 0;
@@ -175,11 +223,13 @@ impl Picker {
         self.entries = entries;
         self.refresh();
     }
-    fn resume_files(&mut self) {
-        if let Some((root, query)) = self.saved_files.take() {
-            self.load_files(root); self.query = query; self.refresh();
-        } else {
-            match std::env::current_dir() { Ok(root) => self.load_files(root), Err(e) => self.error = crate::diagnostic::message("Operation failed", &e) }
+    fn resume_files(&mut self, location: Option<PathBuf>) {
+        match files_destination(self.saved_files.take(), location) {
+            Ok((root, query)) => {
+                self.load_files(root);
+                if !query.is_empty() { self.query.set(query); self.refresh(); }
+            }
+            Err(e) => self.error = crate::diagnostic::message("Operation failed", &e),
         }
     }
     fn activate(&mut self, el: &ActiveEventLoop) {
@@ -187,16 +237,15 @@ impl Picker {
         #[cfg(feature = "password-edit")]
         if self.page == Page::Manage {
             let entry = self.cached.get(self.selected).cloned();
-            if let Some(name) = entry.or_else(|| (!self.query.is_empty()).then(|| self.query.clone())) {
+            if let Some(name) = entry.or_else(|| (!self.query.is_empty()).then(|| self.query.as_str().to_owned())) {
                 self.manage_select(&name);
             }
             return;
         }
         let Some(entry) = self.cached.get(self.selected).cloned() else { return; };
-        #[cfg(windows)]
+
         if self.page == Page::Drives {
-            self.saved_files = None;
-            self.load_files(PathBuf::from(entry));
+            self.resume_files(Some(PathBuf::from(entry)));
             return;
         }
         if self.page == Page::Files {
@@ -209,7 +258,7 @@ impl Picker {
         if self.page != Page::Passwords {
             #[cfg(feature = "password-edit")]
             if entry == "Manage passwords" { self.management = Default::default(); self.load_passwords(Page::Manage); return; }
-            if entry == "Files" { self.resume_files(); }
+            if entry == "Files" { self.resume_files(None); }
             else if entry == "Set" { self.settings_page(SettingsPage::Root); }
             else { self.load(); }
             return;
@@ -263,8 +312,31 @@ impl ApplicationHandler for Picker {
             {
                 #[cfg(feature = "password-edit")]
                 if self.field.as_ref().is_some_and(field::Field::saving) { return; }
+                #[cfg(feature = "password-edit")]
+                if self.deletion.as_ref().is_some_and(delete::Deletion::running) { return; }
                 el.exit();
                 return;
+            }
+        }
+        #[cfg(feature = "password-edit")]
+        if let Some(dialog) = &self.deletion {
+            match &event {
+                WindowEvent::CloseRequested if dialog.running() => return,
+                WindowEvent::KeyboardInput { event, is_synthetic, .. } => {
+                    if self.focused && !*is_synthetic && event.state == ElementState::Pressed {
+                        self.delete_key(event);
+                        if let Some(w) = &self.window { w.request_redraw(); }
+                    }
+                    return;
+                }
+                WindowEvent::MouseInput { state: ElementState::Pressed, button: MouseButton::Left, .. } => {
+                    if self.focused { self.delete_click(); }
+                    if let Some(w) = &self.window { w.request_redraw(); }
+                    return;
+                }
+                WindowEvent::MouseInput { .. } | WindowEvent::MouseWheel { .. } => return,
+                WindowEvent::CursorMoved { position, .. } => { self.mouse = (position.x, position.y); return; }
+                _ => {}
             }
         }
         #[cfg(feature = "password-edit")]
@@ -277,13 +349,30 @@ impl ApplicationHandler for Picker {
                     if let Some(w) = &self.window { w.request_redraw(); }
                     return;
                 }
+                WindowEvent::MouseInput { state: ElementState::Released, button: MouseButton::Left, .. } => {
+                    field.stop_drag();
+                    return;
+                }
                 WindowEvent::MouseInput { state: ElementState::Pressed, button: MouseButton::Left, .. } => {
                     if let Some(w) = &self.window {
-                        field.click(self.mouse, w.inner_size().width as f64, w.scale_factor() * self.gui_scale);
+                        let size = w.inner_size();
+                        let font = render::ScaledFont { font: &self.font, scale: (w.scale_factor()*self.gui_scale) as f32 };
+                        let action = Pointer::Press(self.modifiers.shift_key());
+                        field.pointer(action, self.mouse, size.width as usize, size.height as usize, &font);
                         w.request_redraw();
                     }
                     return;
                 }
+                WindowEvent::CursorMoved { position, .. } => {
+                    self.mouse = (position.x, position.y);
+                    if let Some(w) = &self.window {
+                        let size = w.inner_size();
+                        let font = render::ScaledFont { font: &self.font, scale: (w.scale_factor()*self.gui_scale) as f32 };
+                        if field.pointer(Pointer::Move, self.mouse, size.width as usize, size.height as usize, &font) { w.request_redraw(); }
+                    }
+                    return;
+                }
+                WindowEvent::Focused(false) | WindowEvent::CursorLeft { .. } => field.stop_drag(),
                 WindowEvent::MouseWheel { .. } => return,
                 _ => {}
             }
@@ -303,7 +392,7 @@ impl ApplicationHandler for Picker {
             WindowEvent::RedrawRequested=>{if let Err(e)=self.draw(){crate::diagnostic::record("Window drawing failed", None);self.fatal_error=Some(e.to_string());el.exit();}return;},
             WindowEvent::Focused(focused)=>{
                 self.focused=focused;
-                if !focused { self.modifiers=ModifiersState::empty(); }
+                if !focused { self.modifiers=ModifiersState::empty(); self.query.stop_drag(); }
             },
             WindowEvent::ModifiersChanged(m)=>self.modifiers=m.state(),
             WindowEvent::KeyboardInput{event,is_synthetic,..} if event.state==ElementState::Pressed=>{
@@ -311,26 +400,54 @@ impl ApplicationHandler for Picker {
                 #[cfg(feature = "password-edit")]
                 if self.page == Page::Manage && event.repeat && event.logical_key == Key::Named(NamedKey::Enter) { return; }
                 if event.logical_key == Key::Named(NamedKey::F1) && self.modifiers.is_empty() {
-                    self.help = !self.help;
+                    self.help = !self.help; self.query.stop_drag();
                     if let Some(w)=&self.window {w.request_redraw();} return;
                 }
                 if self.help {
                     if event.logical_key == Key::Named(NamedKey::Escape) { self.help = false; if let Some(w)=&self.window {w.request_redraw();} }
                     return;
                 }
+                #[cfg(feature = "password-edit")]
+                if self.page == Page::Passwords {
+                    if self.modifiers == ModifiersState::CONTROL && event.logical_key == Key::Named(NamedKey::Delete) {
+                        if !event.repeat { self.request_delete(); }
+                        if let Some(w) = &self.window { w.request_redraw(); }
+                        return;
+                    }
+                    // A held confirmation key must not copy the next entry.
+                    if event.repeat && event.logical_key == Key::Named(NamedKey::Enter) { return; }
+                }
                 if self.page == Page::Settings(SettingsPage::ManualEditor) {
-                    if self.modifiers == ModifiersState::CONTROL && matches!(&event.logical_key, Key::Character(c) if c.eq_ignore_ascii_case("v")) {
-                        if !event.repeat { self.paste_editor(); }
+                    if (self.modifiers.is_empty() || self.modifiers == ModifiersState::SHIFT) && event.logical_key == Key::Named(NamedKey::Tab) {
+                        if !event.repeat { self.complete_editor(self.modifiers.shift_key()); }
                         if let Some(w)=&self.window {w.request_redraw();} return;
                     }
-                    if self.modifiers.is_empty() && event.logical_key == Key::Named(NamedKey::Tab) {
-                        if !event.repeat { self.complete_editor(); }
+                    if self.modifiers.is_empty() && event.logical_key == Key::Named(NamedKey::Enter) {
+                        if event.repeat { return; }
+                        if self.enter_editor_directory() {
+                            if let Some(w)=&self.window {w.request_redraw();} return;
+                        }
+                        self.editor_completion = None;
+                        self.error.clear();
+                    }
+                }
+                match self.query.key(&event, self.modifiers, Input::Query, false) {
+                    Ok(Effect::Ignored) => {}
+                    Ok(effect) => {
+                        if self.editor_completion.take().is_some() || effect == Effect::Changed {
+                            self.error.clear();
+                        }
+                        if effect == Effect::Changed {
+                            self.selected = 0; self.offset = 0; self.refresh();
+                        }
                         if let Some(w)=&self.window {w.request_redraw();} return;
                     }
-                    self.error.clear();
+                    Err(error) => {
+                        self.error = error.into();
+                        if let Some(w)=&self.window {w.request_redraw();} return;
+                    }
                 }
                 if self.page == Page::Files {
-                    #[cfg(windows)]
                     if self.modifiers == ModifiersState::CONTROL && matches!(&event.logical_key, Key::Character(c) if c.eq_ignore_ascii_case("d")) {
                         if !event.repeat { self.show_drives(); }
                         if let Some(w)=&self.window {w.request_redraw();} return;
@@ -351,9 +468,9 @@ impl ApplicationHandler for Picker {
                     Key::Named(NamedKey::Escape)=>{
                         #[cfg(feature = "password-edit")]
                         if self.page == Page::Manage { self.manage_back(); if let Some(w)=&self.window {w.request_redraw();} return; }
-                        #[cfg(windows)]
+
                         if self.page == Page::Drives {
-                            if self.saved_files.is_some() { self.resume_files(); } else { self.menu(); }
+                            if self.saved_files.is_some() { self.resume_files(None); } else { self.menu(); }
                             if let Some(w)=&self.window {w.request_redraw();} return;
                         }
                         if let Page::Settings(page) = self.page { match page.parent() { Page::Settings(parent) => self.settings_page(parent), _ => self.menu() } } else if self.page == Page::Files || self.page == Page::Passwords { self.menu(); } else { el.exit(); }
@@ -361,14 +478,36 @@ impl ApplicationHandler for Picker {
                     Key::Named(NamedKey::Enter)=>self.activate(el),
                     Key::Named(NamedKey::ArrowUp)=>self.selected=self.selected.saturating_sub(1),
                     Key::Named(NamedKey::ArrowDown)=>self.selected=self.selected.saturating_add(1),
-                    Key::Named(NamedKey::Backspace | NamedKey::Delete)=>{self.query.pop();self.selected=0;self.offset=0;self.refresh();},
-                    _=>{if let Some(s)=event.text {if accepts_text(self.modifiers, &s){self.query.push_str(&s);self.selected=0;self.offset=0;self.refresh();}}}
+                    _=>{}
                 }
             },
-            WindowEvent::CursorMoved{position,..}=>{self.mouse=(position.x,position.y);return;},
+            WindowEvent::CursorMoved{position,..}=>{
+                self.mouse=(position.x,position.y);
+                if self.query_pointer(Pointer::Move) { if let Some(w)=&self.window {w.request_redraw();} }
+                return;
+            },
+            WindowEvent::CursorLeft { .. } => self.query.stop_drag(),
+            WindowEvent::MouseInput{state:ElementState::Released,button:MouseButton::Left,..}=>{
+                self.query.stop_drag();
+            },
             WindowEvent::MouseInput{state:ElementState::Pressed,button:MouseButton::Left,..}=>{
+                #[cfg(feature = "password-edit")]
+                if self.can_delete() && self.error.is_empty() {
+                    if let Some(w) = &self.window {
+                        let size = w.inner_size();
+                        let font = render::ScaledFont { font: &self.font, scale: (w.scale_factor()*self.gui_scale) as f32 };
+                        if delete::hint_hit(size.width as usize,size.height as usize,&font,self.mouse) {
+                            self.request_delete();
+                            if let Some(w) = &self.window { w.request_redraw(); }
+                            return;
+                        }
+                    }
+                }
+                if self.query_pointer(Pointer::Press(self.modifiers.shift_key())) {
+                    if let Some(w)=&self.window {w.request_redraw();} return;
+                }
                 let scale = self.window.as_ref().map_or(1.0, |w| w.scale_factor() * self.gui_scale);
-                #[cfg(windows)]
+
                 if !self.help && self.page == Page::Files {
                     if let Some(w) = &self.window {
                         let (x, y) = drive_button_bounds(w.inner_size().width as usize, scale);
@@ -389,10 +528,17 @@ impl ApplicationHandler for Picker {
     }
 }
 // Physical coordinates shared by drawing and mouse input.
-#[cfg(any(windows, test))]
 fn drive_button_bounds(width: usize, scale: f64) -> (std::ops::Range<usize>, std::ops::Range<usize>) {
     let px = |n: f64| (n * scale).round() as usize;
-    (width.saturating_sub(px(56.0))..width.saturating_sub(px(20.0)), px(7.0)..px(39.0))
+    (width.saturating_sub(px(44.0))..width.saturating_sub(px(20.0)), px(10.0)..px(36.0))
+}
+
+// A location filter is temporary; the original file query belongs to the file scope.
+fn files_destination(saved: Option<(PathBuf, String)>, location: Option<PathBuf>) -> io::Result<(PathBuf, String)> {
+    match saved {
+        Some((root, query)) => Ok((location.unwrap_or(root), query)),
+        None => Ok((match location { Some(root) => root, None => std::env::current_dir()? }, String::new())),
+    }
 }
 
 fn menu_entries() -> Vec<String> {
@@ -406,7 +552,7 @@ pub fn open(passwords:bool, files:Option<PathBuf>)->io::Result<()> {
         crate::diagnostic::record("Invalid GUI scale configuration", Some(e.kind()));
         selio::config::default_gui_scale()
     });
-    let mut picker=Picker{gui_scale,#[cfg(feature = "password-edit")] management:Default::default(),#[cfg(feature = "password-edit")] field:None,window:None,surface:None,font,fatal_error:None,manager:None,password_list:None,default_editor:"System default".into(),copy_result:None,entries:menu_entries(),query:String::new(),selected:0,offset:0,mouse:(0.0,0.0),error:String::new(),page:Page::Menu,editors:Default::default(),file_root:None,saved_files:None,modifiers:ModifiersState::empty(),focused:false,help:false,search:None,generation:0,search_busy:false,count:0,cached:Vec::new(),file_rows:Vec::new()};
+    let mut picker=Picker{gui_scale,#[cfg(feature = "password-edit")] management:Default::default(),#[cfg(feature = "password-edit")] field:None,#[cfg(feature = "password-edit")] deletion:None,window:None,surface:None,font,fatal_error:None,manager:None,password_list:None,default_editor:"System default".into(),copy_result:None,entries:menu_entries(),query:TextEdit::default(),selected:0,offset:0,mouse:(0.0,0.0),error:String::new(),page:Page::Menu,editors:Default::default(),editor_completion:None,file_root:None,saved_files:None,modifiers:ModifiersState::empty(),focused:false,help:false,search:None,generation:0,search_busy:false,count:0,cached:Vec::new(),file_rows:Vec::new()};
     picker.refresh();
     if passwords {picker.load();}
     if let Some(root) = files {picker.load_files(root);}
@@ -419,12 +565,21 @@ mod tests {
     use super::*;
     #[test]
     fn drive_button_geometry() {
-        assert_eq!(drive_button_bounds(720, 1.0), (664..700, 7..39));
-        assert_eq!(drive_button_bounds(900, 1.25), (830..875, 9..49));
-        assert_eq!(drive_button_bounds(1440, 2.0), (1328..1400, 14..78));
+        assert_eq!(drive_button_bounds(720, 1.0), (676..700, 10..36));
+        assert_eq!(drive_button_bounds(900, 1.25), (845..875, 13..45));
+        assert_eq!(drive_button_bounds(1440, 2.0), (1352..1400, 20..72));
         let (x, y) = drive_button_bounds(720, 1.0);
         assert!(x.contains(&682) && y.contains(&23));
-        assert!(!x.contains(&700) && !y.contains(&39));
+        assert!(!x.contains(&700) && !y.contains(&36));
+    }
+    #[test]
+    fn location_switch_preserves_file_query() {
+        let old = PathBuf::from("old");
+        let new = PathBuf::from("new");
+        let saved = Some((old.clone(), "numpy.py żółć".to_owned()));
+        assert_eq!(files_destination(saved.clone(), Some(new.clone())).unwrap(), (new.clone(), "numpy.py żółć".to_owned()));
+        assert_eq!(files_destination(saved, None).unwrap(), (old, "numpy.py żółć".to_owned()));
+        assert_eq!(files_destination(None, Some(new.clone())).unwrap(), (new, String::new()));
     }
     #[test]
     fn main_menu_order() {

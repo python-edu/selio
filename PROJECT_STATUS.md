@@ -42,3 +42,8 @@ Linux: field editing verified by user (18 default / 25 feature tests, release bu
 Tested by the user at commit `9619806` on Debian 13 + i3/X11 and Windows. Both platforms passed 20 default and 31 password-edit tests, and built the feature-enabled release without warnings. Linux installation, editing, generator and scaling were verified. Alt+P works through an i3 binding. Windows source update, installation, Alt+P and application functions were reported working.
 
 Binary packaging and publication scripts are added for the release. Native package builds and installation from the resulting archives still need local verification before publication. No Rust runtime code changed in the packaging patch. The automatic updater, synchronization conflict improvements, and Android remain future work.
+
+
+## Develop — shared text editing
+
+User reported 27 default and 38 password-edit tests passing after location selection and global paste on Linux; the Windows checks for those changes are pending. The shared input editor replaces the separate editing paths; local compilation, automated tests and manual mouse/keyboard verification on both desktops are pending. Published v0.2.0 packages remain unchanged.

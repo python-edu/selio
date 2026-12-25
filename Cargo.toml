@@ -12,6 +12,7 @@ getrandom = { version = "0.4", optional = true }
 winit = "0.30"
 softbuffer = "0.4"
 fontdue = "0.9"
+unicode-segmentation = "1.14"
 toml_edit = "0.22"
 shlex = "1"
 tempfile = "3"

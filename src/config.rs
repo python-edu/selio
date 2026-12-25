@@ -13,12 +13,12 @@ fn exclusion_array(names: &[String]) -> toml_edit::Array {
 }
 fn exclusion_template(text: &str) -> io::Result<String> {
     let doc = parse(text)?;
-    let mut result = text.lines().map(|line| if line.trim_start().starts_with("# excluded_directories =") { exclusion_slot() } else if line.trim() == "# use_exclusions = true" { "# use_exclusions = false".into() } else { line.to_owned() }).collect::<Vec<_>>().join("\n") + "\n";
+    let mut result = text.lines().map(|line| if line.trim_start().starts_with("# excluded_directories =") { exclusion_slot() } else if line.trim() == "# use_exclusions = false" { "# use_exclusions = true".into() } else { line.to_owned() }).collect::<Vec<_>>().join("\n") + "\n";
     if !doc.contains_key("excluded_directories") && !result.lines().any(|l| l.trim() == exclusion_slot()) {
         result = format!("{result}\n# Directory names excluded at every nesting level.\n{}\n", exclusion_slot());
     }
-    if !doc.contains_key("use_exclusions") && !result.lines().any(|l| l.trim() == "# use_exclusions = false") {
-        result = format!("{result}\n# Enable directory exclusions.\n# use_exclusions = false\n");
+    if !doc.contains_key("use_exclusions") && !result.lines().any(|l| l.trim() == "# use_exclusions = true") {
+        result = format!("{result}\n# Enable directory exclusions.\n# use_exclusions = true\n");
     }
     if !doc.contains_key("password_manager") && !result.lines().any(|l| l.trim() == "# password_manager = \"auto\"") {
         result.push_str("\n# Password manager: auto, pass, gopass.\n# password_manager = \"auto\"\n");
@@ -43,9 +43,10 @@ fn read_exclusions(text: &str) -> io::Result<Vec<String>> {
     value.as_array().ok_or_else(|| io::Error::other("Expected directory name array"))?.iter().map(|v| v.as_str().filter(|n| valid_name(n)).map(str::to_owned).ok_or_else(|| io::Error::other("Invalid directory name"))).collect()
 }
 pub fn exclusions() -> io::Result<Vec<String>> { read_exclusions(&read()?) }
-pub fn use_exclusions() -> io::Result<bool> {
-    match parse(&read()?)?.get("use_exclusions") { None => Ok(false), Some(v) => v.as_bool().ok_or_else(|| io::Error::other("Expected boolean")) }
+fn read_use_exclusions(text: &str) -> io::Result<bool> {
+    match parse(text)?.get("use_exclusions") { None => Ok(true), Some(v) => v.as_bool().ok_or_else(|| io::Error::other("Expected boolean")) }
 }
+pub fn use_exclusions() -> io::Result<bool> { read_use_exclusions(&read()?) }
 fn update_exclusion_setting(text: &str, key: &str, slot: &str, entry: &str) -> io::Result<String> {
     let text = exclusion_template(text)?;
     let mut doc = parse(&text)?;
@@ -73,9 +74,12 @@ pub fn save_exclusions(names: Option<&[String]>) -> io::Result<()> {
     let entry = names.map(|ns| format!("excluded_directories = {}", exclusion_array(ns))).unwrap_or_else(|| slot.clone());
     modify_config(|text| update_exclusion_setting(text, "excluded_directories", &slot, &entry))
 }
+fn update_use_exclusions(text: &str, enabled: bool) -> io::Result<String> {
+    update_exclusion_setting(text, "use_exclusions", "# use_exclusions = true",
+        if enabled { "use_exclusions = true" } else { "use_exclusions = false" })
+}
 pub fn save_use_exclusions(enabled: bool) -> io::Result<()> {
-    let slot = "# use_exclusions = false";
-    modify_config(|text| update_exclusion_setting(text, "use_exclusions", slot, if enabled { "use_exclusions = true" } else { slot }))
+    modify_config(|text| update_use_exclusions(text, enabled))
 }
 
 pub fn path() -> io::Result<PathBuf> {
@@ -236,6 +240,26 @@ mod tests {
         assert!(read_exclusions(&cleared).unwrap().is_empty());
         let reset = update_exclusion_setting(&cleared, "excluded_directories", &slot, &slot).unwrap();
         assert_eq!(read_exclusions(&reset).unwrap(), defaults());
+    }
+    #[test]
+    fn exclusions_enabled_by_default_and_explicit_toggle() {
+        let fresh = exclusion_template(TEMPLATE).unwrap();
+        assert!(read_use_exclusions(&fresh).unwrap());
+        assert!(fresh.contains("# use_exclusions = true"));
+        let legacy = exclusion_template("# use_exclusions = false\nexcluded_directories = [\"site-packages\"]\n").unwrap();
+        assert!(read_use_exclusions(&legacy).unwrap());
+        assert!(legacy.contains("# use_exclusions = true"));
+        assert!(!legacy.contains("# use_exclusions = false"));
+        assert_eq!(read_exclusions(&legacy).unwrap(), vec!["site-packages".to_owned()]);
+
+        let disabled = update_use_exclusions(&legacy, false).unwrap();
+        assert!(disabled.contains("use_exclusions = false"));
+        assert!(!read_use_exclusions(&exclusion_template(&disabled).unwrap()).unwrap());
+        assert_eq!(read_exclusions(&disabled).unwrap(), vec!["site-packages".to_owned()]);
+        let enabled = update_use_exclusions(&disabled, true).unwrap();
+        assert!(read_use_exclusions(&enabled).unwrap());
+        assert_eq!(read_exclusions(&enabled).unwrap(), vec!["site-packages".to_owned()]);
+        assert!(read_use_exclusions(&exclusion_template(TEMPLATE).unwrap()).unwrap());
     }
     #[test]
     fn editor_slot_and_reset() {
