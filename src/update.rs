@@ -19,6 +19,24 @@ pub struct Prepared {
     stage: tempfile::TempDir,
 }
 
+pub enum InstallOutcome {
+    Restarting,
+    #[cfg(unix)]
+    NeedsRestart(String),
+}
+
+pub fn result_notice(status: &str, expected: &str, actual: &str) -> (String, bool) {
+    if numeric_version(expected).is_err() { return ("Invalid update result.".into(), false); }
+    match status {
+        "ok" if expected == actual => (format!("Successfully updated to {actual}."), true),
+        "hotkey" if expected == actual => (format!("Updated to {actual}; Alt+P could not be restarted."), false),
+        "ok" | "hotkey" => ("Update version mismatch. Reinstall Selio manually.".into(), false),
+        "failed" => ("Update failed. Close other Selio windows and retry.".into(), false),
+        _ => ("Unknown update result.".into(), false),
+    }
+}
+
+
 fn invalid(message: &'static str) -> io::Error { io::Error::new(io::ErrorKind::InvalidData, message) }
 
 fn numeric_version(s: &str) -> io::Result<[u64; 3]> {
@@ -66,7 +84,7 @@ fn checksum(text: &str, package: &str) -> io::Result<String> {
     found.ok_or_else(|| invalid("Package checksum missing"))
 }
 
-fn command(program: &str) -> Command {
+fn command(program: impl AsRef<std::ffi::OsStr>) -> Command {
     let mut cmd = Command::new(program);
     cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
     #[cfg(windows)] {
@@ -228,7 +246,7 @@ pub fn prepare(release: Release, cancel: &AtomicBool) -> io::Result<Prepared> {
 }
 
 #[cfg(unix)]
-pub fn install(prepared: Prepared) -> io::Result<()> {
+pub fn install(prepared: Prepared) -> io::Result<InstallOutcome> {
     use std::os::unix::fs::PermissionsExt;
     let path = installed_path()?;
     let mut tmp = tempfile::NamedTempFile::new_in(path.parent().unwrap())?;
@@ -237,34 +255,53 @@ pub fn install(prepared: Prepared) -> io::Result<()> {
     tmp.as_file().sync_all()?;
     // Recheck the running image before atomically replacing the installed file.
     installed_path()?;
-    tmp.persist(path).map_err(|e| e.error)?;
-    Ok(())
+    tmp.persist(&path).map_err(|e| e.error)?;
+    let version = prepared.release.version;
+    // The restarted executable confirms its own compiled version, not the old process.
+    match command(&path)
+        .args(["--foreground", "--update-result", "ok", &version]).spawn() {
+        Ok(_) => Ok(InstallOutcome::Restarting),
+        Err(e) => {
+            crate::diagnostic::record("Update restart failed", Some(e.kind()));
+            Ok(InstallOutcome::NeedsRestart(version))
+        }
+    }
 }
 
 #[cfg(windows)]
-pub fn install(prepared: Prepared) -> io::Result<()> {
+pub fn install(prepared: Prepared) -> io::Result<InstallOutcome> {
     installed_path()?;
     let script = prepared.stage.path().join("install-update.ps1");
     fs::write(&script, include_str!("update_install.ps1"))?;
+    let version = prepared.release.version;
     let stage = prepared.stage.keep();
     // The local helper waits for this picker to exit, then replaces both EXEs.
     let result = powershell_file(&script)
         .env("SELIO_UPDATE_STAGE", &stage)
-        .env("SELIO_UPDATE_PID", std::process::id().to_string()).spawn();
+        .env("SELIO_UPDATE_PID", std::process::id().to_string())
+        .env("SELIO_UPDATE_VERSION", version).spawn();
     match result {
-        Ok(_) => Ok(()),
+        Ok(_) => Ok(InstallOutcome::Restarting),
         Err(e) => { let _ = fs::remove_dir_all(stage); Err(e) }
     }
 }
 
 #[cfg(not(any(unix, windows)))]
-pub fn install(_: Prepared) -> io::Result<()> { Err(io::Error::other("Unsupported update platform")) }
+pub fn install(_: Prepared) -> io::Result<InstallOutcome> { Err(io::Error::other("Unsupported update platform")) }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     fn manifest(version: &str) -> String {
         format!("version = \"{version}\"\ndirectory = \"v{version}\"\nchecksums = \"SHA256SUMS\"\n[packages]\nlinux_readonly = \"selio-linux-x86_64-readonly.tar.gz\"\nwindows_password_edit = \"selio-windows-x86_64-password-edit.zip\"\n")
+    }
+    #[test]
+    fn result_requires_running_expected_version() {
+        assert_eq!(result_notice("ok", "0.3.1", "0.3.1"), ("Successfully updated to 0.3.1.".into(), true));
+        assert!(!result_notice("ok", "0.3.1", "0.3.0").1);
+        assert!(!result_notice("failed", "0.3.1", "0.3.0").1);
+        assert!(!result_notice("hotkey", "0.3.1", "0.3.1").1);
+        assert!(!result_notice("ok", "not-a-version", "not-a-version").1);
     }
     #[test]
     fn version_and_variant() {

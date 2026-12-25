@@ -51,6 +51,7 @@ fn run() -> io::Result<()> {
         return Ok(());
     }
     match args.as_slice() {
+        [flag, status, version] if flag == "--update-result" && foreground => gui::open_update_result(status, version)?,
         [] => gui::open(false, None)?,
         [mode] if mode == "pass" => gui::open(true, None)?,
         [mode] if mode == "files" => gui::open(false, Some(env::current_dir()?))?,

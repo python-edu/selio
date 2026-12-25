@@ -1,6 +1,6 @@
 //! Minimal update dialog; checking and downloading never change the installation.
 use super::{Picker, render::{self, ScaledFont}};
-use crate::update::{self, Prepared, Release};
+use crate::update::{self, Prepared, Release, InstallOutcome};
 use std::{io, sync::{Arc, atomic::{AtomicBool, Ordering}}, thread::{self, JoinHandle}};
 use winit::{event::KeyEvent, event_loop::ActiveEventLoop, keyboard::{Key, NamedKey}};
 
@@ -9,7 +9,9 @@ enum State {
     Available(Release),
     Downloading(JoinHandle<io::Result<Prepared>>),
     Ready(Prepared),
+    Installing(JoinHandle<io::Result<InstallOutcome>>),
     Message(String),
+    Result(String, bool),
 }
 
 pub(super) struct Updater {
@@ -24,13 +26,23 @@ fn confirm_key(event: &KeyEvent, modifiers: winit::keyboard::ModifiersState) -> 
 
 impl Updater {
     pub(super) fn busy(&self) -> bool {
+        self.cancellable() || matches!(self.state, State::Installing(_))
+    }
+
+    fn cancellable(&self) -> bool {
         matches!(self.state, State::Checking(_) | State::Downloading(_))
+    }
+
+    fn back_hint(&self) -> Option<&'static str> {
+        if self.cancellable() { Some("Esc: Cancel") }
+        else if self.busy() { None }
+        else { Some("Esc: Back") }
     }
 
     fn action(&self) -> Option<&'static str> {
         match self.state {
             State::Available(_) => Some("Enter: Download"),
-            State::Ready(_) => Some("Enter: Install and close"),
+            State::Ready(_) => Some("Enter: Install"),
             _ => None,
         }
     }
@@ -49,9 +61,15 @@ impl Updater {
             State::Available(r) => format!("Available: {}", r.version),
             State::Downloading(_) => "Downloading and verifying...".into(),
             State::Ready(p) => format!("Ready to install: {}", p.release.version),
-            State::Message(text) => text.clone(),
+            State::Installing(_) => "Installing update...".into(),
+            State::Message(text) | State::Result(text, _) => text.clone(),
         } };
-        render::text(buf,w,h,font,px(20.0),px(184.0),&status,0xc5ad78);
+        let color = match &self.state {
+            State::Result(_, true) => 0x9acb8b,
+            State::Result(_, false) => 0xdf8b80,
+            _ => 0xc5ad78,
+        };
+        render::text(buf,w,h,font,px(20.0),px(184.0),&status,color);
         if matches!(self.state, State::Available(_) | State::Ready(_)) {
             render::text(buf,w,h,font,px(20.0),px(214.0),"Unsigned release – use only a trusted source.",0xdfab80);
         }
@@ -59,15 +77,18 @@ impl Updater {
         if top < h { buf[top*w..(top+1)*w].fill(0x414449); }
         let baseline = h.saturating_sub(px(12.0));
         if let Some(action) = self.action() { render::text(buf,w,h,font,px(20.0),baseline,action,0x9acb8b); }
-        let back = if self.busy() { "Esc: Cancel" } else { "Esc: Back" };
-        render::text(buf,w,h,font,w.saturating_sub(px(20.0)+render::text_width(font,back)),baseline,back,0xaaaaaa);
+        if let Some(back) = self.back_hint() {
+            render::text(buf,w,h,font,w.saturating_sub(px(20.0)+render::text_width(font,back)),baseline,back,0xaaaaaa);
+        }
     }
 
     fn clicked(&self, w: usize, h: usize, font: &ScaledFont, mouse: (f64,f64)) -> Option<bool> {
         let px = |n: f32| (n * font.scale).round() as usize;
         if mouse.1 < h.saturating_sub(px(34.0)) as f64 || mouse.1 >= h as f64 { return None; }
-        let back_x = w.saturating_sub(px(20.0)+render::text_width(font, if self.busy() { "Esc: Cancel" } else { "Esc: Back" }));
-        if mouse.0 >= back_x as f64 && mouse.0 < w as f64 { return Some(false); }
+        if let Some(back) = self.back_hint() {
+            let back_x = w.saturating_sub(px(20.0)+render::text_width(font, back));
+            if mouse.0 >= back_x as f64 && mouse.0 < w as f64 { return Some(false); }
+        }
         if let Some(action) = self.action() {
             if mouse.0 >= px(20.0) as f64 && mouse.0 < (px(20.0)+render::text_width(font,action)) as f64 { return Some(true); }
         }
@@ -88,11 +109,20 @@ impl Picker {
         self.updater = Some(Updater { source, cancel, state: State::Checking(thread::spawn(move || update::check(&url, &token))) });
     }
 
-    pub(super) fn poll_update(&mut self) {
+    pub(super) fn open_update_result(&mut self, status: &str, version: &str) {
+        self.settings_page(super::SettingsPage::Root);
+        let source = selio::config::update_source().unwrap_or_default();
+        let (message, success) = update::result_notice(status, version, update::VERSION);
+        if !success { crate::diagnostic::record("Update result needs attention", None); }
+        self.updater = Some(Updater { source, state: State::Result(message, success), cancel: Arc::new(AtomicBool::new(false)) });
+    }
+
+    pub(super) fn poll_update(&mut self, el: &ActiveEventLoop) {
         let Some(dialog) = &mut self.updater else { return; };
         let finished = match &dialog.state {
             State::Checking(job) => job.is_finished(),
             State::Downloading(job) => job.is_finished(),
+            State::Installing(job) => job.is_finished(),
             _ => false,
         };
         if !finished { return; }
@@ -119,25 +149,29 @@ impl Picker {
                 },
                 Err(_) => State::Message("Update worker stopped.".into()),
             },
+            State::Installing(job) => match job.join() {
+                Ok(Ok(InstallOutcome::Restarting)) => { el.exit(); return; }
+                #[cfg(unix)]
+                Ok(Ok(InstallOutcome::NeedsRestart(version))) => State::Result(format!("Updated to {version}; reopen Selio manually."), false),
+                Ok(Err(e)) => {
+                    crate::diagnostic::record("Installation failed", Some(e.kind()));
+                    State::Result(format!("Installation failed: {e}"), false)
+                },
+                Err(_) => State::Result("Installation worker stopped.".into(), false),
+            },
             state => state,
         };
         if let Some(w) = &self.window { w.request_redraw(); }
     }
 
-    fn update_action(&mut self, el: &ActiveEventLoop) {
+    fn update_action(&mut self) {
         let Some(mut dialog) = self.updater.take() else { return; };
         dialog.state = match dialog.state {
             State::Available(release) => {
                 let token = dialog.cancel.clone();
                 State::Downloading(thread::spawn(move || update::prepare(release, &token)))
             },
-            State::Ready(prepared) => match update::install(prepared) {
-                Ok(()) => { el.exit(); return; }
-                Err(e) => {
-                    crate::diagnostic::record("Installation failed", Some(e.kind()));
-                    State::Message(format!("Installation failed: {e}"))
-                },
-            },
+            State::Ready(prepared) => State::Installing(thread::spawn(move || update::install(prepared))),
             state => state,
         };
         self.updater = Some(dialog);
@@ -149,24 +183,27 @@ impl Picker {
         } else if self.modifiers.is_empty() && event.logical_key == Key::Named(NamedKey::Escape) {
             self.close_update();
         } else if confirm_key(event, self.modifiers) {
-            self.update_action(el);
+            self.update_action();
         }
     }
 
     pub(super) fn close_update(&mut self) {
         // Keep a cancelled worker alive until it has stopped and cleaned its staging files.
         if let Some(dialog) = &self.updater {
-            if dialog.busy() { dialog.cancel.store(true, Ordering::Relaxed); return; }
+            if dialog.busy() {
+                if dialog.cancellable() { dialog.cancel.store(true, Ordering::Relaxed); }
+                return;
+            }
         }
         self.updater = None;
     }
 
-    pub(super) fn update_click(&mut self, el: &ActiveEventLoop) {
+    pub(super) fn update_click(&mut self) {
         let (Some(dialog), Some(w)) = (&self.updater, &self.window) else { return; };
         let size = w.inner_size();
         let font = ScaledFont { font: &self.font, scale: (w.scale_factor()*self.gui_scale) as f32 };
         match dialog.clicked(size.width as usize, size.height as usize, &font, self.mouse) {
-            Some(true) => self.update_action(el),
+            Some(true) => self.update_action(),
             Some(false) => self.close_update(),
             None => {},
         }

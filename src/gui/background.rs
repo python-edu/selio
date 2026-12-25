@@ -27,7 +27,7 @@ impl Picker {
     }
 
     pub(super) fn poll_background(&mut self, el: &ActiveEventLoop) {
-        self.poll_update();
+        self.poll_update(el);
         #[cfg(feature = "password-edit")]
         self.poll_field();
         #[cfg(feature = "password-edit")]

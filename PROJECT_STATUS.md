@@ -51,3 +51,5 @@ User reported 27 default and 38 password-edit tests passing after location selec
 On-demand HTTP updater added on develop: manifest and archive validation plus native per-user binary replacement. Source builds, unit tests and manual installation/rollback on both systems are pending. Published v0.2.0 remains unchanged. No release signing or GitHub Releases client yet.
 
 Prepared 0.3.0 version metadata and the simplified three-command release workflow. The 0.2.0 updater build was reported working on Linux and Windows; end-to-end update and release packaging/upload/publication for 0.3.0 are pending.
+
+The user confirmed that the 0.2.0 development updater successfully installed the published 0.3.0 on both platforms, but closing the window did not clearly acknowledge completion. Development changes add restart/result feedback and a 20% wider window; local validation is pending. The published 0.3.0 remains unchanged.

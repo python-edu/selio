@@ -282,8 +282,8 @@ impl ApplicationHandler for Picker {
         let result = (|| -> Result<_,String> {
             let attributes = Window::default_attributes()
                 .with_title("Selio")
-                .with_min_inner_size(winit::dpi::LogicalSize::new(520.0 * self.gui_scale, 360.0 * self.gui_scale))
-                .with_inner_size(winit::dpi::LogicalSize::new(720.0 * self.gui_scale, 480.0 * self.gui_scale));
+                .with_min_inner_size(winit::dpi::LogicalSize::new(624.0 * self.gui_scale, 360.0 * self.gui_scale))
+                .with_inner_size(winit::dpi::LogicalSize::new(864.0 * self.gui_scale, 480.0 * self.gui_scale));
             #[cfg(target_os = "linux")]
             let attributes = {
                 use winit::platform::x11::{WindowAttributesExtX11, WindowType};
@@ -318,7 +318,7 @@ impl ApplicationHandler for Picker {
                     return;
                 }
                 WindowEvent::MouseInput { state: ElementState::Pressed, button: MouseButton::Left, .. } => {
-                    if self.focused { self.update_click(el); }
+                    if self.focused { self.update_click(); }
                     if let Some(w) = &self.window { w.request_redraw(); }
                     return;
                 }
@@ -567,6 +567,14 @@ fn menu_entries() -> Vec<String> {
     vec!["Passwords".into(), "Files".into(), #[cfg(feature = "password-edit")] "Manage passwords".into(), "Set".into()]
 }
 pub fn open(passwords:bool, files:Option<PathBuf>)->io::Result<()> {
+    open_impl(passwords, files, None)
+}
+
+pub fn open_update_result(status: &str, version: &str) -> io::Result<()> {
+    open_impl(false, None, Some((status, version)))
+}
+
+fn open_impl(passwords:bool, files:Option<PathBuf>, update_result: Option<(&str, &str)>)->io::Result<()> {
     let paths=["/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf","/usr/share/fonts/TTF/DejaVuSans.ttf","/usr/share/fonts/dejavu-sans-fonts/DejaVuSans.ttf","C:/Windows/Fonts/segoeui.ttf"];
     let bytes=std::env::var_os("SELIO_FONT").and_then(|p|std::fs::read(p).ok()).or_else(||paths.iter().find_map(|p|std::fs::read(p).ok())).ok_or_else(||io::Error::other("Set SELIO_FONT to a local TrueType font"))?;
     let font=Font::from_bytes(bytes,FontSettings::default()).map_err(io::Error::other)?;
@@ -578,6 +586,7 @@ pub fn open(passwords:bool, files:Option<PathBuf>)->io::Result<()> {
     picker.refresh();
     if passwords {picker.load();}
     if let Some(root) = files {picker.load_files(root);}
+    if let Some((status, version)) = update_result { picker.open_update_result(status, version); }
     EventLoop::new().map_err(|e|io::Error::other(e.to_string()))?.run_app(&mut picker).map_err(|e|io::Error::other(e.to_string()))?;
     match picker.fatal_error.take() { Some(error) => Err(io::Error::other(error)), None => Ok(()) }
 }

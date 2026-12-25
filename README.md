@@ -22,7 +22,7 @@ On Debian 13 with i3/X11, add this line to the active i3 configuration (typicall
 bindsym Mod1+p exec --no-startup-id ~/.local/bin/selio
 ```
 
-Check for an existing binding, then run `i3 -C -c ~/.config/i3/config && i3-msg reload`. This opens the Selio main menu, as verified on Legion. Append `pass` to open the password picker directly. The installer leaves i3 configuration untouched; remove the binding manually if no longer needed. On Windows the installed launcher registers Alt+P for the password picker automatically.
+Check for an existing binding, then run `i3 -C -c ~/.config/i3/config && i3-msg reload`. This opens the Selio main menu, as verified on Legion. Append `pass` to open the password picker directly. The installer leaves i3 configuration untouched; remove the binding manually if no longer needed. For a subtle 1-pixel external border in i3, add `for_window [title="^Selio$"] border pixel 1` to the active i3 config and validate/reload it. Windows uses its normal OS border. On Windows the installed launcher registers Alt+P for the password picker automatically.
 
 ### Editor configuration
 
@@ -98,6 +98,6 @@ GUI scale defaults to 0.85 on Linux and 1.0 on Windows. Set `gui_scale = 1.0` in
 
 ## Update
 
-Open **Set / Update** in the installed application. Selio checks `http://software.lan/selio/latest.toml` on demand, selects the package for its own system and feature variant, and offers a download only if a newer numeric version exists. Enter downloads; a separate Enter after verification installs and closes. Escape backs out or cancels an active download. On Windows close other installed Selio windows and allow any secret clipboard owner to expire before installation. Reopen Selio after updating; the hotkey configuration and password store are retained.
+Open **Set / Update** in the installed application. Selio checks `http://software.lan/selio/latest.toml` on demand, selects the package for its own system and feature variant, and offers a download only if a newer numeric version exists. Enter downloads; a separate Enter after verification installs and restarts the picker. The restarted executable confirms its own version and shows the result in Set / Update. Installation cannot be cancelled after the final confirmation. Escape backs out or cancels an active download. On Windows close other installed Selio windows and allow any secret clipboard owner to expire before installation. If restarting fails, reopen Selio manually; the hotkey configuration and password store are retained.
 
 The optional root TOML setting `update_source = "http://software.lan/selio"` points to a compatible distribution directory, without a trailing filename. This version uses unsigned HTTP metadata and SHA-256 only; use a trusted network/source. No background requests, no SSH or Rust toolchain required for binary updates. Requires curl (curl.exe on Windows), GNU tar and sha256sum on Linux, or Windows PowerShell 5.1 on Windows. Native GitHub Releases integration is not yet implemented.

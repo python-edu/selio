@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Widen the picker and its minimum width by 20% without changing height or GUI scale.
+- Show a non-cancellable installation state and restart Selio into a version-verified update result; report failures and retain the Windows rollback path. Document the optional thin i3 border rule.
+
 ## 0.3.0
 
 - Simplify release preparation: the two native builders upload complete package pairs directly to mygit, and the server finalizes the matching main commit, creates the release tag and invokes the existing HTTP publisher.

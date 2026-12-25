@@ -9,6 +9,7 @@ $started = $false
 $replaced = @()
 $lock = $null
 $keepBackup = $false
+$status = 'failed'
 $message = 'Update failed. Close all Selio windows and wait for password clipboard expiry, then retry.'
 try {
     $old = Get-Process -Id ([int]$env:SELIO_UPDATE_PID) -ErrorAction SilentlyContinue
@@ -33,6 +34,7 @@ try {
         [IO.File]::Replace((Join-Path $work $name), (Join-Path $destination $name), (Join-Path $work ($name + '.old')))
         $replaced += $name
     }
+    $status = 'ok'
     $message = 'Selio updated. Reopen Selio or press Alt+P.'
 } catch {
     foreach ($name in $replaced) {
@@ -44,11 +46,36 @@ try {
 } finally {
     if ($started) {
         try { Start-Process -FilePath $launcher -ArgumentList '--hotkey' -WorkingDirectory $HOME }
-        catch { $message += ' Alt+P could not be restarted; sign out and back in.' }
+        catch {
+            if ($status -eq 'ok') { $status = 'hotkey' }
+            $message += ' Alt+P could not be restarted; sign out and back in.'
+        }
     }
     if ($lock) { $lock.Dispose() }
     if (-not $keepBackup -and (Test-Path -LiteralPath $work)) { Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue }
     Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue
 }
+# Restart the installed GUI without a console. It checks its own compiled version
+# before displaying the green confirmation. On a successful rollback the old GUI
+# reports failure instead. Do not execute a partly restored installation.
+$version = $env:SELIO_UPDATE_VERSION
+if (-not $keepBackup -and $version -match '^[0-9]+\.[0-9]+\.[0-9]+$') {
+    try {
+        $info = New-Object System.Diagnostics.ProcessStartInfo
+        $info.FileName = $installed
+        $info.Arguments = "--foreground --update-result $status $version"
+        $info.WorkingDirectory = $HOME
+        $info.UseShellExecute = $false
+        $info.CreateNoWindow = $true
+        [void][System.Diagnostics.Process]::Start($info)
+        exit 0
+    } catch { $message += ' Could not restart Selio automatically.' }
+}
+# Native fallback if the GUI cannot be restarted. Keep a privacy-safe diagnostic.
+try {
+    $logDir = Join-Path $env:APPDATA 'selio'
+    New-Item -ItemType Directory -Force $logDir | Out-Null
+    Add-Content -LiteralPath (Join-Path $logDir 'selio.log') -Value 'Update requires manual attention.'
+} catch {}
 Add-Type -AssemblyName System.Windows.Forms
 [void][System.Windows.Forms.MessageBox]::Show($message, 'Selio Update')

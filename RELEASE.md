@@ -115,3 +115,8 @@ Manual acceptance tests (on both Linux and Windows, both variants):
 - Windows: attempt installation with another installed picker or clipboard-owner process active. Expect refusal and the old installation to remain usable; close the picker or let the clipboard owner expire and retry. If installation fails, follow the helper message (which retains backups if rollback cannot be completed).
 
 HTTP and its SHA-256 list do not authenticate the publisher. Use only a trusted source; the update dialog explicitly marks unsigned releases. GitHub Releases integration and independent signatures are separate future tasks.
+
+
+### Update result verification (after 0.3.0)
+
+The installed updater must already contain the result/restart code for an end-to-end test. Install the tested development updater on both platforms before publishing a newer numbered release. On final confirmation verify that installation shows a busy state and cannot be cancelled, and that the newly launched picker reports the expected version in green. On Windows verify Alt+P and test an intentionally blocked installation with another installed picker open; the old executable must report failure or the helper must show its fallback message. If the restart does not succeed, reopen Selio manually and check the installed version. Published v0.3.0 remains immutable. The old v0.3.0 updater does not automatically reopen the application.
