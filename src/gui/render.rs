@@ -1,5 +1,40 @@
 use fontdue::Font;
 
+// A subtle single physical pixel on Linux; Windows retains its native frame.
+// Draw last so every picker/dialog uses the same edge.
+pub(super) fn window_border(buf: &mut [u32], w: usize, h: usize) {
+    if !cfg!(target_os = "linux") || w == 0 || h == 0 { return; }
+    let color = 0x494c50;
+    buf[..w].fill(color);
+    for row in buf[..w*h].chunks_exact_mut(w) {
+        row[0] = color;
+        row[w-1] = color;
+    }
+    buf[(h-1)*w..h*w].fill(color);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn window_border_only_touches_outer_pixels_on_linux() {
+        let mut pixels = [0x202124; 12];
+        window_border(&mut pixels, 4, 3);
+        if cfg!(target_os = "linux") {
+            assert_eq!(pixels, [
+                0x494c50, 0x494c50, 0x494c50, 0x494c50,
+                0x494c50, 0x202124, 0x202124, 0x494c50,
+                0x494c50, 0x494c50, 0x494c50, 0x494c50,
+            ]);
+        } else {
+            assert_eq!(pixels, [0x202124; 12]);
+        }
+        let mut single = [0];
+        window_border(&mut single, 1, 1);
+        assert_eq!(single, [if cfg!(target_os = "linux") { 0x494c50 } else { 0 }]);
+    }
+}
+
 pub(super) struct ScaledFont<'a> {
     pub font: &'a Font,
     pub scale: f32,

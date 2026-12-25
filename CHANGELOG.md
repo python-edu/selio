@@ -2,8 +2,12 @@
 
 ## Unreleased
 
+## 0.3.1
+
+- Draw a thin dark gray frame around every Linux picker/dialog; document the Selio-specific i3 rule to remove the external frame. Windows decoration is unchanged.
+
 - Widen the picker and its minimum width by 20% without changing height or GUI scale.
-- Show a non-cancellable installation state and restart Selio into a version-verified update result; report failures and retain the Windows rollback path. Document the optional thin i3 border rule.
+- Show a non-cancellable installation state and restart Selio into a version-verified update result; report failures and retain the Windows rollback path. Document the optional Selio-specific i3 border rule.
 
 ## 0.3.0
 

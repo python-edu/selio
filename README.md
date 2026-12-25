@@ -2,7 +2,7 @@
 
 Rust launcher and picker for Linux and Windows. Android is planned.
 
-Version 0.3.0. See BUILD.md for per-user installation, optional password editing and installation.
+Version 0.3.1. See BUILD.md for per-user installation, optional password editing and installation.
 
 Initial focus: existing Pass/Gopass password stores and file search. No macOS support planned for the first release.
 
@@ -22,7 +22,7 @@ On Debian 13 with i3/X11, add this line to the active i3 configuration (typicall
 bindsym Mod1+p exec --no-startup-id ~/.local/bin/selio
 ```
 
-Check for an existing binding, then run `i3 -C -c ~/.config/i3/config && i3-msg reload`. This opens the Selio main menu, as verified on Legion. Append `pass` to open the password picker directly. The installer leaves i3 configuration untouched; remove the binding manually if no longer needed. For a subtle 1-pixel external border in i3, add `for_window [title="^Selio$"] border pixel 1` to the active i3 config and validate/reload it. Windows uses its normal OS border. On Windows the installed launcher registers Alt+P for the password picker automatically.
+Check for an existing binding, then run `i3 -C -c ~/.config/i3/config && i3-msg reload`. This opens the Selio main menu, as verified on Legion. Append `pass` to open the password picker directly. The installer leaves i3 configuration untouched; remove the binding manually if no longer needed. Selio draws its own subtle 1-pixel dark gray border on Linux. To remove the duplicate window-manager border in i3, replace any previous Selio border rule with `for_window [class="^selio$"] border none`, placed after generic border rules, and validate/reload the config. Windows uses its normal OS border. On Windows the installed launcher registers Alt+P for the password picker automatically.
 
 ### Editor configuration
 

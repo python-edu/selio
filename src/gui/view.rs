@@ -66,16 +66,19 @@ impl Picker {
         let font = &font;
         if let Some(dialog) = &self.updater {
             dialog.draw(&mut buf,w,h,font);
+            window_border(&mut buf,w,h);
             return buf.present().map_err(|e| e.to_string());
         }
         #[cfg(feature = "password-edit")]
         if let Some(field) = &mut self.field {
             field.draw(&mut buf, w, h, font, &self.error, self.focused);
+            window_border(&mut buf,w,h);
             return buf.present().map_err(|e| e.to_string());
         }
         #[cfg(feature = "password-edit")]
         if let Some(dialog) = &self.deletion {
             dialog.draw(&mut buf,w,h,font);
+            window_border(&mut buf,w,h);
             return buf.present().map_err(|e| e.to_string());
         }
         let drive_button = self.page == Page::Files && !self.help;
@@ -111,6 +114,7 @@ impl Picker {
                 text(&mut buf,w,h,font,column,baseline,description,0xdddddd);
             }
             text(&mut buf,w,h,font,px(20),h.saturating_sub(px(12)),"F1 / Esc: Close help",0xaaaaaa);
+            window_border(&mut buf,w,h);
             return buf.present().map_err(|e| e.to_string());
         }
         let scope = self.file_root.as_ref().map(|p| format!("Scope: {}", p.display())).unwrap_or_default();
@@ -216,6 +220,7 @@ impl Picker {
             let x = super::delete::hint_x(w,font);
             text(&mut buf,w,h,font,x,baseline,super::delete::HINT,0x9acb8b);
         }
+        window_border(&mut buf,w,h);
         buf.present().map_err(|e| e.to_string())
     }
 }
