@@ -1,130 +1,65 @@
-# Selio v0.2.0 — release and manual updates
+# Selio — release and updates
 
-The first binary release targets x86-64 Linux (built on Debian 13) and x86-64 Windows (MSVC). Each has a readonly variant and a password-edit variant. Install the package for the correct platform and variant. The target machine needs the usual OS runtime libraries, a supported font and Pass/Gopass with working keys for password features. Rust, Cargo and Git are unnecessary for binary installation.
+Binary releases target x86-64 Linux (built on Debian 13) and x86-64 Windows (MSVC). Each has a readonly variant and a password-edit variant. Install the package for the correct platform and variant. The target machine needs the usual OS runtime libraries, a supported font and Pass/Gopass with working keys for password features. Rust, Cargo and Git are unnecessary for binary installation.
 
-## 1. Commit the release tooling on Legion
+## 1. Prepare the version in Git
 
-After applying the release tooling patch:
+Change the version in Cargo.toml and the corresponding selio entry in Cargo.lock together. Commit the tested changes on develop, update main by fast-forward and push main. Both native builders must use the exact same clean commit on origin/main. The server creates the release tag, so no client-side tagging is needed.
 
-```sh
-cd ~/selio
-sh tests/install-linux.sh
-git diff --check
-git add .gitignore ARCHITECTURE.md BUILD.md CHANGELOG.md PROJECT_STATUS.md README.md REQUIREMENTS.md RELEASE.md install.sh install.ps1 release tests/install-linux.sh
-git diff --cached --check
-git commit -m "Finalize Selio v0.2.0 binary distribution"
-git push origin main
-```
-
-The already tested application commit is 9619806; this commit adds packaging and documentation. Both builders must use the same new clean commit.
-
-## 2. Package natively on each platform
+## 2. Linux builder
 
 On Legion:
 
 ```sh
 cd ~/selio
-cargo test --locked && cargo test --locked --features password-edit &&
-sh release/package-linux.sh
+git switch main
+git pull --ff-only
+sh release/package-linux.sh --upload
 ```
+
+This runs both test suites, builds both variants and transfers only their packages over SCP. Without --upload the existing local packaging mode remains available.
+
+## 3. Windows builder
 
 On Windows (PowerShell):
 
 ```powershell
 Set-Location "$HOME\selio"
-git pull --ff-only origin main
+git switch main
+if ($LASTEXITCODE -ne 0) { throw 'Git switch failed' }
+git pull --ff-only
 if ($LASTEXITCODE -ne 0) { throw 'Git pull failed' }
-cargo test --locked
-if ($LASTEXITCODE -ne 0) { throw 'Tests failed' }
-cargo test --locked --features password-edit
-if ($LASTEXITCODE -ne 0) { throw 'Feature tests failed' }
-powershell -NoProfile -ExecutionPolicy Bypass -File .\release\package-windows.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File .\release\package-windows.ps1 -Upload
 if ($LASTEXITCODE -ne 0) { throw 'Packaging failed' }
 ```
 
-Both package scripts use a separate Cargo target directory under target/package and the locked dependency versions. The output under dist/v0.2.0 is ignored by Git. Packages contain only executables, installers, uninstallers and RELEASE.txt (version, commit, platform and variant). No user configuration, credentials or password store files are included.
+Both builders keep the local archives in dist/vVERSION and use target/package separately from development builds. Each uploads a complete platform pair into a private directory on mygit, which is then atomically exposed under `~/selio/releases/.build-vVERSION-COMMIT/linux` or `windows`. Incomplete transfers remain hidden. Neither builder changes the public release. The SSH alias mygit is required for the builders only. Already staged platform pairs are not overwritten; inspect and remove only the corresponding unpublished pair if a deliberate rebuild is needed.
 
-Before publication, install from the local archives. For example, on Legion:
+## 4. Finalize and publish on mygit
 
-```sh
-cd ~/selio/dist/v0.2.0
-mkdir -p check-password-edit
-tar -xzf selio-linux-x86_64-password-edit.tar.gz -C check-password-edit &&
-sh check-password-edit/install.sh --binary
-```
-
-On Windows:
-
-```powershell
-Set-Location "$HOME\selio\dist\v0.2.0"
-Expand-Archive selio-windows-x86_64-password-edit.zip -DestinationPath .\check-password-edit -Force
-powershell -NoProfile -ExecutionPolicy Bypass -File .\check-password-edit\install.ps1 -Binary
-```
-
-Repeat with the readonly archive in a separate check-readonly directory. Close Selio before switching variants. Verify menu, Alt+P, search/copy, file search, preserved settings, uninstall/reinstall and the presence or absence of Manage passwords. Use a disposable store to check editing and generation. Restore your preferred variant at the end. Do not tag if these checks fail.
-
-## 3. Gather the Windows archives via SSH
-
-On Windows:
-
-```powershell
-Set-Location "$HOME\selio"
-ssh mygit "mkdir -p ~/selio/releases/.upload-v0.2.0"
-if ($LASTEXITCODE -ne 0) { throw 'SSH failed' }
-scp .\dist\v0.2.0\selio-windows-x86_64-readonly.zip .\dist\v0.2.0\selio-windows-x86_64-password-edit.zip mygit:selio/releases/.upload-v0.2.0/
-if ($LASTEXITCODE -ne 0) { throw 'Upload failed' }
-```
-
-On Legion (requires unzip and the existing OpenSSH client):
+Install the Selio-specific helper once (repeat when its source changes), from Legion:
 
 ```sh
-cd ~/selio
-scp mygit:selio/releases/.upload-v0.2.0/selio-windows-x86_64-readonly.zip \
-    mygit:selio/releases/.upload-v0.2.0/selio-windows-x86_64-password-edit.zip \
-    dist/v0.2.0/
+ssh mygit 'mkdir -p ~/.bin'
+scp release/publish.sh mygit:.bin/publish-selio
+ssh mygit 'chmod 755 ~/.bin/publish-selio'
 ```
 
-## 4. Tag and publish after verification
-
-On Legion:
+Then run one command on debserver as mygit (or invoke it through SSH):
 
 ```sh
-cd ~/selio
-git status --short
-git tag -a v0.2.0 -m "Selio v0.2.0" &&
-git push origin v0.2.0 &&
-sh release/publish.sh
+~/.bin/publish-selio
 ```
 
-The script verifies the four packages were built from the tagged commit, creates SHA256SUMS and latest.toml, uploads to a temporary directory on mygit, checks the transferred archives and publishes the version directory and latest pointer. It refuses to overwrite an existing version. If a transfer fails, inspect the remote .incoming directories before retrying. If the version directory exists but latest.toml was not updated, inspect and verify its SHA256SUMS before manually restoring the pointer from the version directory. Use a new version for subsequent releases.
+It reads the version and commit from the bare repository's main, requires both platform pairs from that exact commit, verifies all four archive metadata records, generates SHA256SUMS and latest.toml, creates the annotated tag in the bare repository if absent, atomically prepares the release source and invokes the existing `~/.bin/publish-release selio`. The latter remains responsible for publishing the HTTP copy and catalog. No changes to the common distribution service are required. The server needs bash-compatible POSIX sh, Git with a configured tagging identity, GNU coreutils, flock, tar, unzip and the existing publisher.
 
-After successful publication verify and start development:
+A failed publication can be retried using the same command; an existing version is reused only when its manifest and package checksums exactly match. Once publication succeeds the temporary upload directory for the release is removed. Do not overwrite an existing release; increment the version for changes. The server-side tag becomes visible on clients after `git fetch --tags`.
 
-```sh
-ssh mygit 'cd ~/selio/releases/v0.2.0 && sha256sum -c SHA256SUMS && cat ../latest.toml' &&
-git switch -c develop &&
-git push -u origin develop
-```
+Before publishing, check the packages and both variants locally as appropriate. For testing the updater preserve the already installed 0.2.0 build with Set / Update; package generation does not reinstall Selio. Release 0.3.0 then becomes available through that updater.
 
-The server layout:
+Automated shell fixture test (no networking or Rust compilation): `sh tests/publish-selio.sh`. Native build, packaging and actual Windows PowerShell/SCP behavior must be tested on the corresponding machines.
 
-```text
-~/selio/
-  selio.git/
-  releases/
-    latest.toml
-    v0.2.0/
-      selio-linux-x86_64-readonly.tar.gz
-      selio-linux-x86_64-password-edit.tar.gz
-      selio-windows-x86_64-readonly.zip
-      selio-windows-x86_64-password-edit.zip
-      SHA256SUMS
-      latest.toml
-```
-
-The temporary .upload-v0.2.0 directory can be removed after successful verification. Keep main and its release tags for stable versions, develop for work in progress. For later releases update Cargo.toml and Cargo.lock together and use the new version tag and directory.
-
-## 5. Install or update without building
+## 5. Manual install or update without building
 
 Download over SSH from the trusted mygit server. Verify its SSH host key on first connection. Checksums detect damaged or inconsistent transfers. They are authenticated here by the trusted SSH connection and server account; they are not independent digital signatures. Always close Selio before installing. Select the readonly filename to omit editing.
 
@@ -169,7 +104,7 @@ Neither installer changes the configuration or password stores. To check for fut
 
 ## 6. On-demand GUI updates
 
-No server changes are needed: the client uses `/selio/latest.toml`, the version directory named by the manifest, its SHA256SUMS and the corresponding package. Keep published releases immutable and increment the numeric Cargo package version before packaging a new release. Publish on the existing server using `publish-release selio` after the existing release preparation. The update client will not install the same or any older version. The current development version remains 0.2.0; install this change from source on both computers first.
+No server changes are needed: the client uses `/selio/latest.toml`, the version directory named by the manifest, its SHA256SUMS and the corresponding package. Keep published releases immutable and increment the numeric Cargo package version before packaging a new release. Publish on the existing server using `publish-release selio` after the existing release preparation. The update client will not install the same or any older version. The 0.3.0 release tests upgrading from the previously installed 0.2.0 development build containing Set / Update.
 
 Manual acceptance tests (on both Linux and Windows, both variants):
 - Open Set / Update with the current 0.2.0 publication: expect no newer version. Disconnect from the server and verify the error is displayed in the GUI; regular Selio functions still work.

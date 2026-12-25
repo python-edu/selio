@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.3.0
+
+- Simplify release preparation: the two native builders upload complete package pairs directly to mygit, and the server finalizes the matching main commit, creates the release tag and invokes the existing HTTP publisher.
+
 - Add on-demand Set / Update for installed x86-64 Linux and Windows builds, using the existing HTTP distribution and SHA-256 manifest. Preserve feature variant, configuration and shortcuts; confirm installation separately after download. Digital release signatures are deferred.
 
 - Harden Windows compatibility: case-insensitive directory exclusions, release ordinary clipboard owners, retry temporary clipboard contention for secret expiry, hide password copy subprocess consoles and reject installation while the installed picker is active.

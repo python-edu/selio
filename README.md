@@ -2,7 +2,7 @@
 
 Rust launcher and picker for Linux and Windows. Android is planned.
 
-Version 0.2.0. See BUILD.md for per-user installation, optional password editing and installation.
+Version 0.3.0. See BUILD.md for per-user installation, optional password editing and installation.
 
 Initial focus: existing Pass/Gopass password stores and file search. No macOS support planned for the first release.
 

@@ -49,3 +49,5 @@ Binary packaging and publication scripts are added for the release. Native packa
 User reported 27 default and 38 password-edit tests passing after location selection and global paste on Linux; the Windows checks for those changes are pending. The shared input editor replaces the separate editing paths; local compilation, automated tests and manual mouse/keyboard verification on both desktops are pending. Published v0.2.0 packages remain unchanged.
 
 On-demand HTTP updater added on develop: manifest and archive validation plus native per-user binary replacement. Source builds, unit tests and manual installation/rollback on both systems are pending. Published v0.2.0 remains unchanged. No release signing or GitHub Releases client yet.
+
+Prepared 0.3.0 version metadata and the simplified three-command release workflow. The 0.2.0 updater build was reported working on Linux and Windows; end-to-end update and release packaging/upload/publication for 0.3.0 are pending.
