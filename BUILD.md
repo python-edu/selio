@@ -19,7 +19,33 @@ For local development, test with `./target/release/selio` (Windows: `.\target\re
 
 Run `selio files [DIRECTORY]` to search a directory. On Windows, Files starts in the working directory as on Linux. Click the drive icon at the right of the scope header or press Ctrl+D to open the drive list. Verify the icon in nested directories, during file scanning, at different DPI scales and with long scope paths. Verify switching between C: and another local drive or mapped network drive (e.g. W:), typing a drive letter to filter without changing the prior Files query, selecting a location with that query restored, Escape restoring the prior root and query, and GUI errors for an inaccessible assigned drive. Check that opening and copying paths work on the selected drive. On Linux, verify that Files still starts in the working directory and Alt+Up still navigates to the parent. On both platforms verify that exclusions are enabled by default and after factory reset in a disposable configuration. Add site-packages to the exclusions, check the enabled/disabled footer (no menu option count; matching names counted on the current list) and verify that Use exclusions = Yes removes matching directory subtrees on a new Files scan while No permits them.
 
-## User installation (v0.2.0)
+## Developer shortcuts (optional)
+
+Install Just 1.40.0 or newer (Debian 13: `sudo apt install just`; Windows: `winget install --id Casey.Just --exact`). From the repository root, `just` lists the tasks. Windows uses the existing Windows PowerShell; Linux uses the default POSIX shell. Just is not a build or runtime dependency of Selio.
+
+Typical development loop on Linux:
+
+```sh
+just patch ~/Pobrane/selio-change.patch
+git diff
+# Verify the installed application manually.
+just commit "Describe the change"
+```
+
+On Windows, receive the committed changes and test/install them:
+
+```powershell
+Set-Location "$HOME\selio"
+just sync
+```
+
+`just patch PATH` switches to develop, checks and applies the patch, runs both locked test suites and runs the existing full-variant source installer. Supply a full path (quote paths containing spaces); on Windows this can also be used with an explicit Windows patch path. `just sync` switches to develop and pulls fast-forward only before the same tests and installation. Close Selio before either command. A failed stage stops subsequent tasks; if tests or installation fail after applying a patch, the source changes remain. Fix the issue and run `just test` / `just install` rather than applying the same patch again.
+
+`just install` installs password-edit; `just install-readonly` deliberately installs read-only. Source installation is for development and does not publish an update. `just commit "Message"` switches to develop, checks whitespace, stages all changes, commits and pushes develop. Review `git status` and `git diff` and test manually before invoking it. For release tasks see RELEASE.md. Existing direct commands remain supported.
+
+Validate the command definitions locally with `just --list` on both systems. No separate Just test script is required.
+
+## User installation
 
 For source installation, use the commands below. Ready-built packages and publication instructions are in RELEASE.md. Install stable Rust, Cargo and the platform build prerequisites first. Close Selio before installing or uninstalling. The scripts build the selected variant with the committed lockfile; no administrator rights are needed. Pulling source or running a development build does not replace the installed version. To use tested changes from the current branch immediately, close the picker and rerun the source installer below on each machine (choose the same feature variant). On Windows the installer also restarts the installed hotkey listener. No new release or tag is required for a local development installation. Re-run the installer to update or switch variants. Configuration and password stores are preserved. Installed x86-64 builds also offer on-demand binary updates in Set / Update; see RELEASE.md.
 

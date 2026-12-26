@@ -2,6 +2,34 @@
 
 Binary releases target x86-64 Linux (built on Debian 13) and x86-64 Windows (MSVC). Each has a readonly variant and a password-edit variant. Install the package for the correct platform and variant. The target machine needs the usual OS runtime libraries, a supported font and Pass/Gopass with working keys for password features. Rust, Cargo and Git are unnecessary for binary installation.
 
+## Optional Just shortcuts
+
+With Just 1.40.0 or newer installed on both builders (see BUILD.md), the existing release procedure below can be shortened. Increment Cargo.toml and Cargo.lock together and test the changes before committing. Do not reuse a version that has already been published.
+
+On Linux, after reviewing the version change:
+
+```sh
+just commit "Prepare Selio vVERSION"
+just promote
+just release
+```
+
+`just promote` requires a clean working tree, updates develop and main using fast-forward only, merges develop into main by fast-forward, and pushes main. `just release` requires a clean tree, switches to main, pulls fast-forward only, and calls the existing native packaging/upload script. No release is published by this task.
+
+On Windows, from the Selio repository (once this justfile is available locally):
+
+```powershell
+just release
+```
+
+After both platform uploads succeed, run from either builder:
+
+```sh
+just publish
+```
+
+Publication calls the already installed server helper over SSH as before. The helper is installed separately using the commands in section 4. No automatic source version bump, local installation, tag creation on a client or server publication is performed by `just release`. Return to develop on your development machines with `git switch develop`. Test the updated installed application via Set / Update.
+
 ## 1. Prepare the version in Git
 
 Change the version in Cargo.toml and the corresponding selio entry in Cargo.lock together. Commit the tested changes on develop, update main by fast-forward and push main. Both native builders must use the exact same clean commit on origin/main. The server creates the release tag, so no client-side tagging is needed.

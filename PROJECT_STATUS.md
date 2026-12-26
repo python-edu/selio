@@ -55,3 +55,5 @@ Prepared 0.3.0 version metadata and the simplified three-command release workflo
 The user confirmed that the 0.2.0 development updater successfully installed the published 0.3.0 on both platforms, but closing the window did not clearly acknowledge completion. Development changes add restart/result feedback and a 20% wider window; local validation is pending. The published 0.3.0 remains unchanged.
 
 The wider-window/update-feedback patch built and passed tests on both desktops. The user verified removal of the bright external i3 border with a class-specific border-none command. Add a one-pixel internal Linux frame and prepare 0.3.1; local release testing remains pending.
+
+Optional Just developer workflow added for Linux (installed 1.40.0) and Windows (installed 1.60.0). Native command verification remains pending. No runtime or published release changes.

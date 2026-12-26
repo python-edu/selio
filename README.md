@@ -12,6 +12,10 @@ See REQUIREMENTS.md, ARCHITECTURE.md, BUILD.md and PROJECT_STATUS.md.
 
 The main menu preserves the order Passwords, Files, Manage passwords (when enabled), Set, even when filtered. Set uses a muted red label.
 
+### Developer workflow
+
+Optional `just` tasks provide the same commands on Linux and Windows for patches, tests, installation and publication. See [BUILD.md](BUILD.md#developer-shortcuts-optional) and [RELEASE.md](RELEASE.md#optional-just-shortcuts). End users do not need Just.
+
 ### Installation and Alt+P
 
 See [RELEASE.md](RELEASE.md) for installing prebuilt binaries over SSH and [BUILD.md](BUILD.md) for building from source.

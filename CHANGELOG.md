@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add optional cross-platform Just developer tasks for patching, testing, local installation, Git and release orchestration without changing the existing installers or publisher.
+
 ## 0.3.1
 
 - Draw a thin dark gray frame around every Linux picker/dialog; document the Selio-specific i3 rule to remove the external frame. Windows decoration is unchanged.
