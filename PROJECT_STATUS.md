@@ -65,3 +65,5 @@ User moved the Linux checkouts to ~/tools/selio and ~/tools/edutor; Git status, 
 ## Windows checksum and Files shortcut follow-up
 
 Linux passed the relocated checkout workflow; Edutor Windows sync was reported working. Selio Windows checksum test failed while invoking PowerShell from Rust, but a standalone Get-FileHash check on the same host succeeded. Change the Windows hash call to -File, retain test-only child diagnostics and assert corruption produces the expected mismatch. The precise root cause is not yet confirmed. Add Alt+F to the existing Windows listener and document the optional Linux binding. Native tests and manual hotkey checks remain pending.
+
+The follow-up Windows test reported CommandNotFoundException for Get-FileHash in the Cargo-launched PowerShell child, although direct invocation worked. Use streaming SHA-256 via .NET rather than PowerShell module discovery. Keep the existing mismatch regression and test diagnostics. Linux build/tests and Windows verification are pending for this follow-up.

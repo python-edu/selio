@@ -192,7 +192,18 @@ fn verify_hash(archive: &Path, expected: &str, cancel: &AtomicBool) -> io::Resul
         // Use the same -File invocation as the archive helper rather than
         // passing a PowerShell command string through native argv quoting.
         let script = script_dir.path().join("sha256.ps1");
-        fs::write(&script, b"$ErrorActionPreference='Stop'\r\n(Get-FileHash -LiteralPath $env:SELIO_UPDATE_ARCHIVE -Algorithm SHA256).Hash\r\n")?;
+        // The PowerShell module search path may differ under Cargo/Just.
+        // Use the platform's .NET crypto API directly, without auto-loading
+        // Microsoft.PowerShell.Utility or reading the whole archive at once.
+        fs::write(&script, br#"$ErrorActionPreference = 'Stop'
+$stream = [System.IO.File]::OpenRead($env:SELIO_UPDATE_ARCHIVE)
+try {
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    try {
+        [System.BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-', '')
+    } finally { $sha.Dispose() }
+} finally { $stream.Dispose() }
+"#)?;
         let mut cmd = powershell_file(&script);
         cmd.env("SELIO_UPDATE_ARCHIVE", archive);
         cmd
