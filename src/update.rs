@@ -29,7 +29,7 @@ pub fn result_notice(status: &str, expected: &str, actual: &str) -> (String, boo
     if numeric_version(expected).is_err() { return ("Invalid update result.".into(), false); }
     match status {
         "ok" if expected == actual => (format!("Successfully updated to {actual}."), true),
-        "hotkey" if expected == actual => (format!("Updated to {actual}; Alt+P could not be restarted."), false),
+        "hotkey" if expected == actual => (format!("Updated to {actual}; shortcut listener could not be restarted."), false),
         "ok" | "hotkey" => ("Update version mismatch. Reinstall Selio manually.".into(), false),
         "failed" => ("Update failed. Close other Selio windows and retry.".into(), false),
         _ => ("Unknown update result.".into(), false),
@@ -118,7 +118,13 @@ fn run(cmd: &mut Command, output: Option<(&fs::File, u64)>, cancel: &AtomicBool)
             }
             match child.try_wait()? {
                 Some(status) if status.success() => Ok(Some(())),
-                Some(_) => Err(io::Error::other("External update command failed")),
+                Some(status) => {
+                    #[cfg(test)]
+                    eprintln!("External update command exited with {status}");
+                    #[cfg(not(test))]
+                    let _ = status;
+                    Err(io::Error::other("External update command failed"))
+                },
                 None => Ok(None),
             }
         })();
@@ -166,13 +172,6 @@ fn installed_path() -> io::Result<PathBuf> {
 }
 
 #[cfg(windows)]
-fn powershell(script: &str) -> Command {
-    let mut cmd = command("powershell.exe");
-    cmd.args(["-NoProfile", "-NonInteractive", "-Command", script]);
-    cmd
-}
-
-#[cfg(windows)]
 fn powershell_file(script: &Path) -> Command {
     let mut cmd = command("powershell.exe");
     cmd.args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File"]).arg(script);
@@ -187,11 +186,20 @@ fn verify_hash(archive: &Path, expected: &str, cancel: &AtomicBool) -> io::Resul
         cmd
     };
     #[cfg(windows)]
+    let script_dir = tempfile::tempdir()?;
+    #[cfg(windows)]
     let mut cmd = {
-        let mut cmd = powershell("$ErrorActionPreference='Stop'; (Get-FileHash -LiteralPath $env:SELIO_UPDATE_ARCHIVE -Algorithm SHA256).Hash");
+        // Use the same -File invocation as the archive helper rather than
+        // passing a PowerShell command string through native argv quoting.
+        let script = script_dir.path().join("sha256.ps1");
+        fs::write(&script, b"$ErrorActionPreference='Stop'\r\n(Get-FileHash -LiteralPath $env:SELIO_UPDATE_ARCHIVE -Algorithm SHA256).Hash\r\n")?;
+        let mut cmd = powershell_file(&script);
         cmd.env("SELIO_UPDATE_ARCHIVE", archive);
         cmd
     };
+    // Report external errors in test logs only, never in the graphical runtime.
+    #[cfg(test)]
+    cmd.stderr(Stdio::inherit());
     let output = tempfile::NamedTempFile::new()?;
     capture(&mut cmd, output.as_file(), MAX_METADATA, cancel)?;
     let text = fs::read_to_string(output.path())?;
@@ -333,13 +341,15 @@ mod tests {
     #[test]
     fn real_checksum_verification() {
         let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join("package with spaces");
+        let file = dir.path().join("package with spaces ż");
         let cancel = AtomicBool::new(false);
         let expected = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
         fs::write(&file, b"abc").unwrap();
         verify_hash(&file, expected, &cancel).unwrap();
         fs::write(&file, b"abcd").unwrap();
-        assert!(verify_hash(&file, expected, &cancel).is_err());
+        let error = verify_hash(&file, expected, &cancel).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+        assert_eq!(error.to_string(), "Package checksum mismatch");
     }
     #[test]
     fn cancellation_before_launch() {

@@ -1,5 +1,12 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
+// A single listener serves all registered modes. IDs must be unique.
+#[cfg(any(windows, test))]
+const HOTKEYS: [(i32, u32, &str, &str); 2] = [
+    (1, 0x50, "Alt+P", "pass"),
+    (2, 0x46, "Alt+F", "files"),
+];
+
 #[cfg(windows)]
 fn main() {
     use std::{ffi::c_void, os::windows::process::CommandExt, process::Command};
@@ -18,34 +25,56 @@ fn main() {
         let title: Vec<u16> = "Selio".encode_utf16().chain(Some(0)).collect();
         unsafe { MessageBoxW(null, text.as_ptr(), title.as_ptr(), 0x10); }
     };
-    let launch = |passwords: bool| -> std::io::Result<std::process::Child> {
+    let launch = |mode: Option<&str>| -> std::io::Result<std::process::Child> {
         let exe = std::env::current_exe()?.with_file_name("selio.exe");
         let mut cmd = Command::new(exe);
         cmd.creation_flags(0x08000000).arg("--foreground"); // CREATE_NO_WINDOW
-        if passwords { cmd.arg("pass"); }
+        if let Some(mode) = mode { cmd.arg(mode); }
         cmd.spawn()
     };
     if std::env::args().nth(1).as_deref() != Some("--hotkey") {
-        if launch(false).is_err() { notify("Cannot start Selio."); }
+        if launch(None).is_err() { notify("Cannot start Selio."); }
         return;
     }
-    // MOD_ALT | MOD_NOREPEAT; VK_P
-    if unsafe { RegisterHotKey(null, 1, 0x4001, 0x50) } == 0 {
-        notify("Cannot register Alt+P. The shortcut may already be in use.");
-        return;
+    // MOD_ALT | MOD_NOREPEAT. A conflict must not disable the other shortcut.
+    let mut registered = Vec::new();
+    let mut conflicts = Vec::new();
+    for (id, key, label, _) in HOTKEYS {
+        if unsafe { RegisterHotKey(null, id, 0x4001, key) } == 0 {
+            conflicts.push(label);
+        } else {
+            registered.push(id);
+        }
     }
+    for label in conflicts {
+        notify(&format!("Cannot register {label}. The shortcut may already be in use."));
+    }
+    if registered.is_empty() { return; }
     let mut msg: Message = unsafe { std::mem::zeroed() };
     let mut picker: Option<std::process::Child> = None;
     while unsafe { GetMessageW(&mut msg, null, 0, 0) } > 0 {
         if msg.message != 0x0312 { continue; } // WM_HOTKEY
+        let Some((id, _, _, mode)) = HOTKEYS.iter().find(|(id, _, _, _)| *id as usize == msg.wparam) else { continue; };
+        if !registered.contains(id) { continue; }
         if picker.as_mut().is_some_and(|child| matches!(child.try_wait(), Ok(None))) { continue; }
-        match launch(true) {
+        match launch(Some(mode)) {
             Ok(child) => picker = Some(child),
-            Err(_) => notify("Cannot start Selio passwords."),
+            Err(_) => notify(&format!("Cannot start Selio {mode}.")),
         }
     }
-    unsafe { UnregisterHotKey(null, 1); }
+    for id in registered { unsafe { UnregisterHotKey(null, id); } }
 }
 
 #[cfg(not(windows))]
 fn main() {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn hotkeys_have_distinct_ids_and_modes() {
+        assert_eq!(HOTKEYS[0], (1, 0x50, "Alt+P", "pass"));
+        assert_eq!(HOTKEYS[1], (2, 0x46, "Alt+F", "files"));
+        assert_ne!(HOTKEYS[0].0, HOTKEYS[1].0);
+    }
+}

@@ -61,3 +61,7 @@ Optional Just developer workflow added for Linux (installed 1.40.0) and Windows 
 ## Local checkout relocation and shared-library preparation (2026-12-28)
 
 User moved the Linux checkouts to ~/tools/selio and ~/tools/edutor; Git status, commits and remotes were unchanged. Selio passed 47 default and 65 password-edit tests plus release build. Edutor passed 273 default, 255 core-only and 275 GUI/TUI tests plus release build after rebuilding stale CLI test artifacts following relocation. Independent rust-common and linked refactor/matching worktrees exist locally; no shared code has been integrated. New workflow guards and installer changes require native verification. Ordinary development and the Edutor teaching release are not blocked by future extraction.
+
+## Windows checksum and Files shortcut follow-up
+
+Linux passed the relocated checkout workflow; Edutor Windows sync was reported working. Selio Windows checksum test failed while invoking PowerShell from Rust, but a standalone Get-FileHash check on the same host succeeded. Change the Windows hash call to -File, retain test-only child diagnostics and assert corruption produces the expected mismatch. The precise root cause is not yet confirmed. Add Alt+F to the existing Windows listener and document the optional Linux binding. Native tests and manual hotkey checks remain pending.

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Register Alt+F for Files on Windows alongside Alt+P, keeping each shortcut independent of the other's registration outcome. Document the optional Linux binding.
+- Invoke the Windows SHA-256 verification through a local temporary PowerShell script, and expose external command diagnostics in tests only.
+
 - Add optional cross-platform Just developer tasks for patching, testing, local installation, Git and release orchestration without changing the existing installers or publisher.
 
 ## 0.3.1

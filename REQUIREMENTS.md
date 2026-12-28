@@ -29,6 +29,7 @@ Volume, Wi-Fi, Bluetooth, clipboard history and window switching are deferred.
 ## Interaction
 
 - Desktop invocation from terminal, application menu, global shortcut or another program.
+- Windows listener: Alt+P opens Passwords, Alt+F opens Files; a conflict must not disable the other registered shortcut. Linux shortcuts remain user-managed and the installer does not change window-manager settings.
 - Same graphical interface regardless of invocation; no duplicate visible windows.
 - Searchable main menu and mode-specific search. Preserve main menu order: Passwords, Files, optional Manage passwords, Set (muted red), including when filtered. Global search must not automatically enumerate sensitive sources or scan entire disks.
 - Direct mode invocation; keyboard-first desktop operation, mouse support and touch-friendly Android operation.

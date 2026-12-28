@@ -16,7 +16,7 @@ The main menu preserves the order Passwords, Files, Manage passwords (when enabl
 
 Optional `just` tasks provide the same commands on Linux and Windows for patches, tests, installation and publication. See [BUILD.md](BUILD.md#developer-shortcuts-optional) and [RELEASE.md](RELEASE.md#optional-just-shortcuts). End users do not need Just.
 
-### Installation and Alt+P
+### Installation and global shortcuts
 
 See [RELEASE.md](RELEASE.md) for installing prebuilt binaries over SSH and [BUILD.md](BUILD.md) for building from source.
 
@@ -26,7 +26,13 @@ On Debian 13 with i3/X11, add this line to the active i3 configuration (typicall
 bindsym Mod1+p exec --no-startup-id ~/.local/bin/selio
 ```
 
-Check for an existing binding, then run `i3 -C -c ~/.config/i3/config && i3-msg reload`. This opens the Selio main menu, as verified on Legion. Append `pass` to open the password picker directly. The installer leaves i3 configuration untouched; remove the binding manually if no longer needed. Selio draws its own subtle 1-pixel dark gray border on Linux. To remove the duplicate window-manager border in i3, replace any previous Selio border rule with `for_window [class="^selio$"] border none`, placed after generic border rules, and validate/reload the config. Windows uses its normal OS border. On Windows the installed launcher registers Alt+P for the password picker automatically.
+Check for an existing binding, then run `i3 -C -c ~/.config/i3/config && i3-msg reload`. This opens the Selio main menu, as verified on Legion. Append `pass` to open the password picker directly. The installer leaves i3 configuration untouched; remove the binding manually if no longer needed. Selio draws its own subtle 1-pixel dark gray border on Linux. To remove the duplicate window-manager border in i3, replace any previous Selio border rule with `for_window [class="^selio$"] border none`, placed after generic border rules, and validate/reload the config. Windows uses its normal OS border. On Windows the installed launcher registers Alt+P for the password picker and Alt+F for Files automatically. Alt+F can conflict with application File menus; a registration conflict does not disable the other shortcut. Files opens in the listener working directory (the user's home directory for the installed listener). On Linux configure shortcuts through the desktop environment or window manager; for i3, if Alt+F is unused:
+
+```text
+bindsym Mod1+f exec --no-startup-id ~/.local/bin/selio files
+```
+
+Check the existing binding (including fullscreen), then validate and reload i3 as above. The installer never edits the window-manager configuration.
 
 ### Editor configuration
 

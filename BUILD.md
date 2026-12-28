@@ -63,7 +63,7 @@ Installs a separate executable in `~/.local/bin/selio` (replacing the old develo
 powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -PasswordEdit
 ```
 
-Omit `-PasswordEdit` for read-only passwords. Before upgrading, close any open Selio window and copy non-secret text to replace the previous clipboard contents if needed. The installer refuses to overwrite an active installed picker or clipboard-owner process. The installer copies both executables into `%LOCALAPPDATA%\Programs\Selio`, creates a Start menu shortcut and starts a per-user hotkey listener (also at login). Alt+P opens the password picker. A registration conflict is reported in a dialog. Run `powershell -NoProfile -ExecutionPolicy Bypass -File .\uninstall.ps1` with Selio closed to uninstall.
+Omit `-PasswordEdit` for read-only passwords. Before upgrading, close any open Selio window and copy non-secret text to replace the previous clipboard contents if needed. The installer refuses to overwrite an active installed picker or clipboard-owner process. The installer copies both executables into `%LOCALAPPDATA%\Programs\Selio`, creates a Start menu shortcut and starts a per-user hotkey listener (also at login). Alt+P opens the password picker; Alt+F opens Files. A registration conflict is reported in a dialog without disabling the other registered shortcut. Verify both hotkeys after installation. Run `powershell -NoProfile -ExecutionPolicy Bypass -File .\uninstall.ps1` with Selio closed to uninstall.
 
 ### Release checklist
 

@@ -35,7 +35,7 @@ try {
         $replaced += $name
     }
     $status = 'ok'
-    $message = 'Selio updated. Reopen Selio or press Alt+P.'
+    $message = 'Selio updated. Reopen Selio or press Alt+P / Alt+F.'
 } catch {
     foreach ($name in $replaced) {
         try {
@@ -48,7 +48,7 @@ try {
         try { Start-Process -FilePath $launcher -ArgumentList '--hotkey' -WorkingDirectory $HOME }
         catch {
             if ($status -eq 'ok') { $status = 'hotkey' }
-            $message += ' Alt+P could not be restarted; sign out and back in.'
+            $message += ' The shortcut listener could not be restarted; sign out and back in.'
         }
     }
     if ($lock) { $lock.Dispose() }
