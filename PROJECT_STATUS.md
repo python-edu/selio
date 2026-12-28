@@ -57,3 +57,7 @@ The user confirmed that the 0.2.0 development updater successfully installed the
 The wider-window/update-feedback patch built and passed tests on both desktops. The user verified removal of the bright external i3 border with a class-specific border-none command. Add a one-pixel internal Linux frame and prepare 0.3.1; local release testing remains pending.
 
 Optional Just developer workflow added for Linux (installed 1.40.0) and Windows (installed 1.60.0). Native command verification remains pending. No runtime or published release changes.
+
+## Local checkout relocation and shared-library preparation (2026-12-28)
+
+User moved the Linux checkouts to ~/tools/selio and ~/tools/edutor; Git status, commits and remotes were unchanged. Selio passed 47 default and 65 password-edit tests plus release build. Edutor passed 273 default, 255 core-only and 275 GUI/TUI tests plus release build after rebuilding stale CLI test artifacts following relocation. Independent rust-common and linked refactor/matching worktrees exist locally; no shared code has been integrated. New workflow guards and installer changes require native verification. Ordinary development and the Edutor teaching release are not blocked by future extraction.

@@ -17,6 +17,11 @@ cd "$tmp/package"
 # No binary: fail before modifying the old installation.
 if sh install.sh --binary; then exit 1; fi
 test -L "$HOME/.local/bin/selio"
+# Source install in a linked checkout must stop before invoking Cargo.
+printf 'gitdir: fake-worktree\n' > .git
+if sh install.sh --password-edit; then exit 1; fi
+rm .git
+test -L "$HOME/.local/bin/selio"
 printf 'binary fixture\n' > selio
 sh install.sh --binary
 test ! -L "$HOME/.local/bin/selio"

@@ -13,7 +13,7 @@ A fast, lightweight, cross-platform launcher and universal picker.
 
 ## Platforms and scope
 
-Linux and Windows are primary desktop platforms. Android is a primary mobile platform with reduced functionality. macOS is out of scope.
+Linux (X11 and Wayland) and Windows are primary desktop platforms. Android is a high-priority mobile target, initially read-only password access; a separate native mobile application may reuse portable Rust libraries. macOS is a desktop target of lower initial priority. Selio must not require a particular desktop environment, window manager, compositor or terminal emulator; optional platform adapters report unavailable capabilities.
 
 | Feature | Desktop | Android |
 |---|---|---|
@@ -93,3 +93,7 @@ Stable Rust, minimal dependencies, committed lockfile, pinned toolchain once ver
 - Desktop user installers select the read-only or password-edit build, preserve settings and password stores on reinstall/uninstall, and keep installed binaries separate from development builds. User-initiated updates use the existing home server manifest and verify the selected archive with SHA-256 before a separate installation confirmation. The owner explicitly accepts unsigned HTTP distribution on the trusted local network for now; independent release authentication and GitHub Releases integration remain future work. Never interpret HTTP checksums as publisher authentication. No background checks.
 
 - Publish native binary packages for both desktop variants without requiring Rust or Cargo on user machines. Keep release archives outside Git history, use a manifest and checksums, and preserve the existing SSH-only distribution workflow.
+
+## Shared libraries with Edutor
+
+Reuse genuinely shared functionality in an independently maintained Rust library repository (working name rust-common), initially matching and filesystem. Keep app-specific policy configurable, pass settings through explicit APIs, and do not depend on either consuming application. Preserve existing behavior with regression tests. Incremental extraction must not block normal application releases. Use pinned revisions for shared dependencies; review licensing before publication. No shared library is integrated yet.

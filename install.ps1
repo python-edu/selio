@@ -6,10 +6,13 @@ if ($Binary) {
     if ($PasswordEdit) { throw 'Choose the desired binary package instead of -PasswordEdit.' }
     $source = $PSScriptRoot
 } else {
+    if (Test-Path -LiteralPath (Join-Path $PSScriptRoot '.git') -PathType Leaf) {
+        throw 'Install from the primary checkout, not a linked worktree.'
+    }
     # Always build the selected variant; do not install a stale feature build.
     Push-Location $PSScriptRoot
     try {
-        $cargoArgs = @('build', '--locked', '--release', '--no-default-features')
+        $cargoArgs = @('build', '--locked', '--release', '--target-dir', 'target', '--no-default-features')
         if ($PasswordEdit) { $cargoArgs += @('--features', 'password-edit') }
         & cargo @cargoArgs
         if ($LASTEXITCODE -ne 0) { throw 'Selio build failed.' }

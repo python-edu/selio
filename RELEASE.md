@@ -39,7 +39,7 @@ Change the version in Cargo.toml and the corresponding selio entry in Cargo.lock
 On Legion:
 
 ```sh
-cd ~/selio
+cd ~/tools/selio
 git switch main
 git pull --ff-only
 sh release/package-linux.sh --upload

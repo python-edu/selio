@@ -8,11 +8,12 @@ case "${1-}" in
         source=./selio
         ;;
     ''|--password-edit)
+        [ ! -f .git ] || { echo 'Install from the primary checkout, not a linked worktree.' >&2; exit 1; }
         case "${1-}" in
             '') set -- ;;
             --password-edit) set -- --features password-edit ;;
         esac
-        cargo build --locked --release --no-default-features "$@"
+        cargo build --locked --release --target-dir target --no-default-features "$@"
         source=target/release/selio
         ;;
     *) echo 'Usage: sh install.sh [--password-edit | --binary]' >&2; exit 2 ;;

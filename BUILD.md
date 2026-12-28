@@ -41,7 +41,7 @@ just sync
 
 `just patch PATH` switches to develop, checks and applies the patch, runs both locked test suites and runs the existing full-variant source installer. Supply a full path (quote paths containing spaces); on Windows this can also be used with an explicit Windows patch path. `just sync` switches to develop and pulls fast-forward only before the same tests and installation. Close Selio before either command. A failed stage stops subsequent tasks; if tests or installation fail after applying a patch, the source changes remain. Fix the issue and run `just test` / `just install` rather than applying the same patch again.
 
-`just install` installs password-edit; `just install-readonly` deliberately installs read-only. Source installation is for development and does not publish an update. `just commit "Message"` switches to develop, checks whitespace, stages all changes, commits and pushes develop. Review `git status` and `git diff` and test manually before invoking it. For release tasks see RELEASE.md. Existing direct commands remain supported.
+`just install` installs password-edit; `just install-readonly` deliberately installs read-only. Source installation is for development and does not publish an update. `just commit "Message"` switches to develop, checks whitespace, stages tracked changes and any explicitly staged new files, commits and pushes develop. Review `git status` and `git diff` and test manually before invoking it. For release tasks see RELEASE.md. Existing direct commands remain supported.
 
 Validate the command definitions locally with `just --list` on both systems. No separate Just test script is required.
 
@@ -80,3 +80,7 @@ Run `cargo test` and `cargo test --features password-edit`. For manual checks us
 3. Save a dummy password with Unicode, leading and trailing spaces and punctuation. Toggle the eye while typing and pasting. Reopen and verify the exact value independently with the provider.
 4. Cancel the overwrite prompt, then cancel editing. Verify the original. Repeat and confirm a change. Try a failed decryption and a concurrent change before saving.
 5. Round-trip multiline notes with Ctrl+S and check line endings. Check ordinary fields with Enter. Verify errors in the window and absence of test values in logs and process arguments.
+
+## Linked worktrees and local relocation
+
+On the Linux development host, use ~/tools/selio and ~/tools/edutor as primary checkouts; other absolute paths remain supported. Linked worktrees under ~/tools/worktrees are for isolated refactoring. Run just apply PATH to apply a patch to the current checkout without changing branch or installing, just test for native tests and just build for an uninstalled release build. Use just install, patch, sync, commit, promote, release and publish only in the primary checkout. Source installers refuse linked checkouts; ordinary extracted binary packages still work. Server paths on mygit/debserver are unchanged.
