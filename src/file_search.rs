@@ -50,6 +50,7 @@ fn run(root: PathBuf, state: State) {
     let mut heap = BinaryHeap::<Hit>::new();
     let (mut generation, mut cursor, mut count) = (u64::MAX, 0, 0);
     let mut query = String::new();
+    let mut compiled = crate::PathQuery::new("", false);
     let mut candidates = Vec::<usize>::new();
     let mut matches = Vec::<usize>::new();
     let mut covered = 0;
@@ -65,7 +66,7 @@ fn run(root: PathBuf, state: State) {
                 candidates = std::mem::take(&mut matches);
                 covered = processed_prefix;
             } else { candidates.clear(); matches.clear(); covered = 0; }
-            query = s.query.clone(); cursor = 0; count = 0; heap.clear(); dirty = true; } }
+            query = s.query.clone(); compiled = crate::PathQuery::new(&query, false); cursor = 0; count = 0; heap.clear(); dirty = true; } }
         if scanning && cursor >= candidates.len() + entries.len() - covered { for _ in 0..256 { match rx.try_recv() { Ok(p) => entries.push(p), Err(mpsc::TryRecvError::Empty) => break, Err(mpsc::TryRecvError::Disconnected) => { scanning = false; dirty = true; break; } } } }
         if let Ok(e) = err_rx.try_recv() { error = e; dirty = true; }
         let total = candidates.len() + entries.len() - covered;
@@ -76,8 +77,8 @@ fn run(root: PathBuf, state: State) {
             let (path, kind) = &entries[index];
             let Ok(relative) = path.strip_prefix(&root) else { continue; };
             let label = relative.to_string_lossy();
-            if let Some(rank) = crate::match_rank(&query, &label, false) {
-                let rank = path.file_name().and_then(|n| n.to_str()).and_then(|n| crate::match_rank(&query, n, false)).map_or(rank, |r| r.min(rank));
+            if let Some(rank) = compiled.rank(&label) {
+                let rank = path.file_name().and_then(|n| n.to_str()).and_then(|n| compiled.rank(n)).map_or(rank, |r| r.min(rank));
                 matches.push(index);
                 count += 1;
                 let hit = Hit { rank, depth: relative.components().count(), label: label.into_owned(), path: path.clone(), kind: *kind };

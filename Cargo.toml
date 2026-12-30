@@ -8,6 +8,9 @@ publish = false
 password-edit = ["dep:getrandom"]
 
 [dependencies]
+# Independently maintained matching, preserving Selio's legacy search policy.
+rust-common-matching = { git = "ssh://mygit/~/rust-common/rust-common.git", tag = "v0.1.1" }
+rust-common-filesystem = { git = "ssh://mygit/~/rust-common/rust-common.git", tag = "v0.1.1", default-features = false }
 getrandom = { version = "0.4", optional = true }
 winit = "0.30"
 softbuffer = "0.4"

@@ -60,8 +60,9 @@ fn run() -> io::Result<()> {
             for entry in selio::pass::Manager::selected()?.entries()? { println!("{entry}"); }
         }
         [mode, action, query] if mode == "pass" && action == "search" => {
+            let compiled = selio::PathQuery::new(query, false);
             let mut matches: Vec<_> = selio::pass::Manager::selected()?.entries()?
-                .into_iter().filter_map(|entry| selio::match_rank(query, &entry, false).map(|rank| (rank, entry))).collect();
+                .into_iter().filter_map(|entry| compiled.rank(&entry).map(|rank| (rank, entry))).collect();
             matches.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| selio::natural_cmp(&a.1, &b.1)));
             for (_, entry) in matches { println!("{entry}"); }
         }

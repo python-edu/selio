@@ -67,3 +67,19 @@ User moved the Linux checkouts to ~/tools/selio and ~/tools/edutor; Git status, 
 Linux passed the relocated checkout workflow; Edutor Windows sync was reported working. Selio Windows checksum test failed while invoking PowerShell from Rust, but a standalone Get-FileHash check on the same host succeeded. Change the Windows hash call to -File, retain test-only child diagnostics and assert corruption produces the expected mismatch. The precise root cause is not yet confirmed. Add Alt+F to the existing Windows listener and document the optional Linux binding. Native tests and manual hotkey checks remain pending.
 
 The follow-up Windows test reported CommandNotFoundException for Get-FileHash in the Cargo-launched PowerShell child, although direct invocation worked. Use streaming SHA-256 via .NET rather than PowerShell module discovery. Keep the existing mismatch regression and test diagnostics. Linux build/tests and Windows verification are pending for this follow-up.
+
+
+## Rust Common integration (refactor/matching)
+
+Rust Common v0.1.0 is published and documented on mygit/docs.lan.
+Selio delegates existing matching, highlighting and natural sorting to
+matching::path_terms and compiles the query once per list refresh/generation.
+The matching compatibility stage passed 49 default and 67 password-edit
+tests plus a release build on Legion, without compiler warnings.
+The compatible native filesystem API was added in Rust Common v0.1.1
+and passed 195 test executions and a 20,000-file parity benchmark.
+Selio now uses walk instead of its own traversal, preserving its worker,
+configuration, native path identity and mixed link types.
+Credential directories/reparse targets are protected by the library.
+No new app features or Smart mode changes are introduced.
+Final adapter verified on Legion: 51 default and 69 password-edit tests passed, Cargo.lock resolved, release build and installer tests passed. Windows and macOS verification remain pending.

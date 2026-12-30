@@ -73,6 +73,32 @@ Release archives are kept outside the bare Git repository. The two native build 
 
 The Linux renderer draws a single physical-pixel gray border as the final drawing operation in the shared view, including modal dialogs and help. i3 can remove its separate external decoration for the selio WM_CLASS only; Selio never edits the window-manager configuration. Windows retains native decoration.
 
-## Cross-application library boundary (planned)
+## Cross-application library boundary
 
-Selio and Edutor remain separate Rust applications and Git repositories. The separate rust-common repository will host independently testable and versioned crates, beginning with matching (no GUI or filesystem dependency) and filesystem (discovery, traversal and filtering). Applications choose their own query, ranking and sort policies and supply options via APIs rather than exposing their configuration. Platform adapters remain optional and independent of specific window managers/compositors. Document search/editing and password/secret handling remain app-specific. Reuse starts only after preserving current behavior; no shared dependency has been wired into this checkout.
+Selio and Edutor remain separate Rust applications and Git repositories. The separate rust-common repository will host independently testable and versioned crates, beginning with matching (no GUI or filesystem dependency) and filesystem (discovery, traversal and filtering). Applications choose their own query, ranking and sort policies and supply options via APIs rather than exposing their configuration. Platform adapters remain optional and independent of specific window managers/compositors. Document search/editing and password/secret handling remain app-specific. Reuse starts by preserving current behavior; see the migration boundary below.
+
+The published Rust Common workspace separates independently usable crates: matching (no I/O), search (uses matching, owns the adaptive planner and optional TOML parsing), filesystem and words (independent candidate providers), plus catalog (optional command and extension metadata). The host supplies the query context, data and settings. The planner selects execution from measured corpus characteristics and provider capabilities; smart ranking is a separate policy. Preserve stable result identities and revision/cancellation boundaries. Provider indices, OS access, editor transactions and secret handling stay outside matching and search. Only pin validated library revisions after compatibility and quality tests.
+
+
+### Compatibility migration (Rust Common v0.1.1)
+
+- Pin matching and filesystem at a single verified Git tag `v0.1.1`; matching remains crate version 0.1.0, filesystem 0.1.1.
+- `src/lib.rs` re-exports path_terms ranking, ranges and natural sorting. The
+  file worker, selector GUI and pass CLI compile PathQuery once per query.
+  No duplicate production matching implementation remains in Selio.
+- Preserve the existing AND terms, case policy, literal highlights, file
+  leaf-score preference, depth/name ordering, password and menu rules.
+- Filesystem discovery: `src/files.rs` passes the existing configuration
+  and streaming channel to rust-common-filesystem::walk. Mixed native
+  PathBuf entries, symlinks, broken links, independent hidden flags and
+  explicit directory exclusions are preserved. Selio keeps its worker
+  generation/cancellation boundaries, root-selection UI policy, result
+  ranking, depth sorting, and bounded display cache. No local recursive
+  scanner remains. Existing selected-root mount behavior and uncapped
+  scanning are explicit adapter policy.
+- Mandatory credential-directory and reparse-point exclusions are retained
+  by the shared scanner. The password manager is a separate provider;
+  no general file scan enters credential stores.
+- New Smart ranking and new application features are separate future work.
+  Use the shared search APIs when introducing those features.
+- API and tutorial: http://docs.lan/rust-common.html.

@@ -1,5 +1,7 @@
 //! Read-only file discovery. Never follows directory symlinks.
-use std::{io, path::{Path, PathBuf}, sync::mpsc::SyncSender};
+use std::{io, path::{Path, PathBuf}, sync::{atomic::AtomicBool, mpsc::SyncSender}};
+use rust_common_filesystem::{walk, Limits, ScanError, ScanOptions, WalkOptions};
+pub use rust_common_filesystem::EntryKind;
 
 #[cfg(any(windows, test))]
 fn drive_roots(mask: u32) -> Vec<String> {
@@ -52,9 +54,6 @@ fn mounted_locations(info: &str) -> Vec<String> {
     roots.into_iter().collect()
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum EntryKind { File, Directory, Link, BrokenLink }
-
 pub fn scan(root: &Path, output: SyncSender<(PathBuf, EntryKind)>) -> io::Result<()> {
     if system_excluded(root) { return Err(io::Error::other("System directory excluded")); }
     let hidden_files = crate::config::hidden("hidden_files")?;
@@ -64,53 +63,34 @@ pub fn scan(root: &Path, output: SyncSender<(PathBuf, EntryKind)>) -> io::Result
     scan_with_options(root, output, hidden_files, hidden_directories, &exclusions)
 }
 
-fn excluded_name(name: &std::ffi::OsStr, exclusions: &[String]) -> bool {
-    if cfg!(windows) {
-        name.to_str().is_some_and(|name| exclusions.iter().any(|excluded| {
-            name.eq_ignore_ascii_case(excluded)
-                || (!name.is_ascii() || !excluded.is_ascii()) && name.to_lowercase() == excluded.to_lowercase()
-        }))
-    } else {
-        exclusions.iter().any(|excluded| name == std::ffi::OsStr::new(excluded))
-    }
-}
-
 fn scan_with_options(root: &Path, output: SyncSender<(PathBuf, EntryKind)>, hidden_files: bool, hidden_directories: bool, exclusions: &[String]) -> io::Result<()> {
-    let mut pending = std::collections::VecDeque::from([root.to_path_buf()]);
-    while let Some(dir) = pending.pop_front() {
-        let children = match std::fs::read_dir(&dir) {
-            Ok(children) => children,
-            Err(e) if dir != root => { let _ = e; continue; }
-            Err(e) => return Err(e),
-        };
-        for child in children.flatten() {
-            let Ok(kind) = child.file_type() else { continue; };
-            let name = child.file_name();
-            if kind.is_dir() && excluded_name(&name, exclusions) { continue; }
-            let hidden = name.to_string_lossy().starts_with('.');
-            #[cfg(windows)]
-            let hidden = hidden || { use std::os::windows::fs::MetadataExt; child.metadata().map(|m| m.file_attributes() & 2 != 0).unwrap_or(false) };
-            if hidden && !(if kind.is_dir() { hidden_directories } else { hidden_files }) { continue; }
-            let path = child.path();
-            if kind.is_dir() && system_excluded(&path) { continue; }
-            if kind.is_dir() { pending.push_back(path.clone()); }
-            let entry_kind = if kind.is_symlink() {
-                match std::fs::metadata(&path) {
-                    Err(e) if e.kind() == io::ErrorKind::NotFound => EntryKind::BrokenLink,
-                    _ => EntryKind::Link,
-                }
-            } else if kind.is_dir() { EntryKind::Directory }
-            else if kind.is_file() { EntryKind::File }
-            else { continue; };
-            if output.send((path, entry_kind)).is_err() { return Ok(()); }
-        }
+    // Match existing Selio settings and mixed-entry scope.
+    // The common library enforces protected credential/system directories
+    // and does not recurse into links, including Windows reparse points.
+    let options = WalkOptions {
+        filters: ScanOptions {
+            skip_technical_dirs: !exclusions.is_empty(),
+            excluded_dir_names: exclusions.to_vec(),
+            include_technical_dirs: Vec::new(),
+        },
+        hidden_files,
+        hidden_directories,
+        include_links: true,
+        // Existing Selio allows mounted storage within a selected root.
+        cross_mounts: true,
+    };
+    // Preserve the existing uncapped scan of the selected root. The host
+    // still owns the bounded presentation cache and cancels by dropping rx.
+    match walk(root, Limits::unbounded(), &options, &AtomicBool::new(false), |entry| {
+        output.send((root.join(entry.relative), entry.kind)).is_ok()
+    }) {
+        Ok(_) | Err(ScanError::Cancelled) => Ok(()),
+        Err(ScanError::Io(error)) => Err(error),
     }
-    Ok(())
 }
 
 pub fn home() -> io::Result<PathBuf> {
-    std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
-        .map(PathBuf::from).ok_or_else(|| io::Error::other("Home directory unavailable"))
+    rust_common_filesystem::home_dir().ok_or_else(|| io::Error::other("Home directory unavailable"))
 }
 
 fn text_sample(bytes: &[u8]) -> bool {
@@ -226,12 +206,66 @@ mod tests {
     }
     #[test]
     fn directory_exclusions_follow_platform_case_policy() {
-        let exclusions = ["site-packages".to_owned(), "żółć".to_owned()];
-        let matches = |name| excluded_name(std::ffi::OsStr::new(name), &exclusions);
-        assert!(matches("site-packages"));
-        assert!(!matches("site-packages-extra"));
-        assert_eq!(matches("SITE-PACKAGES"), cfg!(windows));
-        assert_eq!(matches("ŻÓŁĆ"), cfg!(windows));
+        let dir = tempfile::tempdir().unwrap();
+        for path in ["a/site-packages", "b/SITE-PACKAGES", "c/site-packages-extra", "d/żółć", "e/ŻÓŁĆ"] {
+            std::fs::create_dir_all(dir.path().join(path)).unwrap();
+            std::fs::write(dir.path().join(path).join("example"), "").unwrap();
+        }
+        let (tx, rx) = std::sync::mpsc::sync_channel(64);
+        scan_with_options(dir.path(), tx, false, false, &["site-packages".into(), "żółć".into()]).unwrap();
+        let paths: Vec<_> = rx.into_iter().map(|(path, _)| path.strip_prefix(dir.path()).unwrap().to_path_buf()).collect();
+        let has = |path: &str| paths.contains(&PathBuf::from(path));
+        assert!(!has("a/site-packages"));
+        assert!(!has("d/żółć"));
+        assert_eq!(has("b/SITE-PACKAGES"), !cfg!(windows));
+        assert_eq!(has("e/ŻÓŁĆ"), !cfg!(windows));
+        assert!(has("c/site-packages-extra/example"));
+    }
+
+    #[test]
+    fn common_scan_preserves_hidden_flags_native_paths_and_credential_boundary() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join(".hidden")).unwrap();
+        std::fs::create_dir_all(dir.path().join(".password-store")).unwrap();
+        for path in ["visible", ".hidden-file", ".hidden/normal", ".password-store/entry.gpg"] {
+            std::fs::write(dir.path().join(path), "").unwrap();
+        }
+        let scan = |hidden_files, hidden_directories| {
+            let (tx, rx) = std::sync::mpsc::sync_channel(64);
+            scan_with_options(dir.path(), tx, hidden_files, hidden_directories, &[]).unwrap();
+            rx.into_iter().collect::<Vec<_>>()
+        };
+        let has = |rows: &[(PathBuf, EntryKind)], path, kind| rows.contains(&(dir.path().join(path), kind));
+        let files = scan(true, false);
+        assert!(has(&files, ".hidden-file", EntryKind::File));
+        assert!(!has(&files, ".hidden", EntryKind::Directory));
+        let dirs = scan(false, true);
+        assert!(!has(&dirs, ".hidden-file", EntryKind::File));
+        assert!(has(&dirs, ".hidden/normal", EntryKind::File));
+        let all = scan(true, true);
+        assert!(has(&all, "visible", EntryKind::File));
+        assert!(!all.iter().any(|(path, _)| path.starts_with(dir.path().join(".password-store"))));
+        let (tx, rx) = std::sync::mpsc::sync_channel(1);
+        drop(rx);
+        assert!(scan_with_options(dir.path(), tx, true, true, &[]).is_ok());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn common_scan_keeps_link_rows_without_following_them() {
+        use std::{ffi::OsString, os::unix::{ffi::OsStringExt, fs::symlink}};
+        let dir = tempfile::tempdir().unwrap();
+        let odd = OsString::from_vec(vec![b'x', 0xff]);
+        std::fs::write(dir.path().join(&odd), "").unwrap();
+        symlink(dir.path(), dir.path().join("cycle")).unwrap();
+        symlink("missing", dir.path().join("broken")).unwrap();
+        let (tx, rx) = std::sync::mpsc::sync_channel(64);
+        scan_with_options(dir.path(), tx, false, false, &[]).unwrap();
+        let rows: Vec<_> = rx.into_iter().collect();
+        assert_eq!(rows.len(), 3);
+        assert!(rows.contains(&(dir.path().join(&odd), EntryKind::File)));
+        assert!(rows.contains(&(dir.path().join("cycle"), EntryKind::Link)));
+        assert!(rows.contains(&(dir.path().join("broken"), EntryKind::BrokenLink)));
     }
 
     #[test]

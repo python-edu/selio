@@ -178,7 +178,8 @@ impl Picker {
             self.generation = search.query(&self.query);
             self.cached.clear(); self.file_rows.clear(); self.count = 0; self.search_busy = true;
         } else {
-            let mut rows: Vec<_> = self.entries.iter().filter_map(|s| selio::match_rank(&self.query, s, false).map(|r| (r,s))).collect();
+            let compiled = selio::PathQuery::new(&self.query, false);
+            let mut rows: Vec<_> = self.entries.iter().filter_map(|s| compiled.rank(s).map(|r| (r,s))).collect();
             #[cfg(feature = "password-edit")]
             if self.page == Page::Manage && self.management.fields_page() {
                 self.cached = rows.into_iter().map(|(_,s)| s.clone()).collect();

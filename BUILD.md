@@ -84,3 +84,23 @@ Run `cargo test` and `cargo test --features password-edit`. For manual checks us
 ## Linked worktrees and local relocation
 
 On the Linux development host, use ~/tools/selio and ~/tools/edutor as primary checkouts; other absolute paths remain supported. Linked worktrees under ~/tools/worktrees are for isolated refactoring. Run just apply PATH to apply a patch to the current checkout without changing branch or installing, just test for native tests and just build for an uninstalled release build. Use just install, patch, sync, commit, promote, release and publish only in the primary checkout. Source installers refuse linked checkouts; ordinary extracted binary packages still work. Server paths on mygit/debserver are unchanged.
+
+
+## Rust Common integration
+
+The matching and filesystem crates are pinned to Rust Common tag v0.1.1.
+The integrated checkout requires access to the existing mygit SSH server.
+Set `CARGO_NET_GIT_FETCH_WITH_CLI=true` on Linux or
+`$env:CARGO_NET_GIT_FETCH_WITH_CLI = "true"` in PowerShell when using the
+SSH alias. On the first integration run `cargo check` to resolve the
+dependency into Cargo.lock before `just test`. Review and commit Cargo.lock.
+Do not install from a linked worktree. Future public mirrors need a
+publicly accessible Rust Common dependency, not a private LAN-only URL.
+
+### Updating Rust Common
+
+Check published tags and the Rust Common DEVELOPMENT.md, PROJECT_STATUS.md
+and docs/API.md before changing dependencies. Update only when required.
+Pin all shared crates to one tag, test Selio and commit Cargo.lock.
+
+Documentation: http://docs.lan/rust-common.html

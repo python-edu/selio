@@ -97,4 +97,21 @@ Stable Rust, minimal dependencies, committed lockfile, pinned toolchain once ver
 
 ## Shared libraries with Edutor
 
-Reuse genuinely shared functionality in an independently maintained Rust library repository (working name rust-common), initially matching and filesystem. Keep app-specific policy configurable, pass settings through explicit APIs, and do not depend on either consuming application. Preserve existing behavior with regression tests. Incremental extraction must not block normal application releases. Use pinned revisions for shared dependencies; review licensing before publication. No shared library is integrated yet.
+Reuse genuinely shared functionality in an independently maintained Rust library repository (working name rust-common), initially matching and filesystem. Keep app-specific policy configurable, pass settings through explicit APIs, and do not depend on either consuming application. Preserve existing behavior with regression tests. Incremental extraction must not block normal application releases. Use pinned revisions for shared dependencies; review licensing before publication. The first compatibility migration uses the published matching crate.
+
+The published shared workspace contains independently consumable crates: matching (text algorithms and scoring), search (query orchestration and adaptive planning), filesystem (file discovery and indexing), words (lexical token discovery and incremental indexing), and catalog (optional command and extension metadata). No crate imports either application. The target default search mode is smart: combine exact, prefix, boundary, substring, AND-term, fuzzy and, once validated, typo-tolerant matching, with a profile-appropriate ranking. Explicit modes remain selectable. Excellent measured defaults require no TOML file; partial overrides and simple per-context settings support different user needs.
+
+Adapt execution to corpus characteristics (item, word, line and byte counts, query complexity, index availability and freshness, update rate, storage cost and resource limits). Prefer direct execution on small in-memory collections; bounded top-k, indexed/streamed discovery, incremental updates, caching and measured parallelism on larger collections. Do not silently change ranking or completeness for an equivalent exact execution strategy. Progressive results must preserve stable selection and cancel obsolete work. Use relevance fixtures and reproducible benchmarks to tune defaults and trade-offs; no unmeasured performance promises. Integration must preserve existing application behavior until an explicit, tested migration.
+
+Selio profiles cover files, directories, applications, commands and windows; discovery must not depend on a particular window manager or compositor. Do not index password stores or secret contents through shared generic providers.
+
+
+- The compatibility migration must preserve all existing matching, sorting,
+  file discovery, exclusions, password operations, menus and commands.
+- Use matching and the compatible native filesystem walk API instead of local algorithms.
+  Do not enable Smart or add application features as part of this migration.
+  Generic file scans must exclude protected credential directories and never
+  recurse into link/reparse targets. Dedicated password operations remain separate.
+- Keep shared dependencies pinned; commit Cargo.lock after native tests.
+  Publish public GitHub dependencies only after both applications complete
+  migration and the dependency is available for public builds.

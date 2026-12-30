@@ -7,104 +7,9 @@ pub mod config;
 #[cfg(feature = "password-edit")]
 pub mod generator;
 pub mod file_search;
-/// Lower ranks are better. Empty queries match every candidate.
-pub fn match_rank(query: &str, candidate: &str, case_sensitive: bool) -> Option<u8> {
-    let rank = query.split_whitespace().try_fold(0, |rank, term| {
-        single_rank(term, candidate, case_sensitive).map(|next| rank.max(next))
-    })?;
-    if query.split_whitespace().count() < 2 { return Some(rank); }
-    let terms: Vec<String> = query.split_whitespace().map(|t| if case_sensitive { t.to_owned() } else { t.to_lowercase() }).collect();
-    let folded = if case_sensitive { candidate.to_owned() } else { candidate.to_lowercase() };
-    let leaf = folded.rsplit(['/', '\\']).next().unwrap_or(&folded);
-    // Longest terms first: prefer separate occurrences rather than reusing a prefix.
-    let mut terms = terms;
-    terms.sort_by_key(|t| (std::cmp::Reverse(t.len()), t.clone()));
-    let mut used = Vec::<std::ops::Range<usize>>::new();
-    for term in &terms {
-        if let Some(start) = folded.char_indices().map(|(i, _)| i).find(|&i| folded[i..].starts_with(term) && used.iter().all(|r| i + term.len() <= r.start || i >= r.end)) {
-            used.push(start..start + term.len());
-        } else { return Some(rank + 8); }
-    }
-    Some(rank + if terms.iter().any(|t| leaf.contains(t)) { 0 } else { 4 })
-}
-
-fn single_rank(query: &str, candidate: &str, case_sensitive: bool) -> Option<u8> {
-    let (query, candidate) = if case_sensitive {
-        (query.to_owned(), candidate.to_owned())
-    } else {
-        (query.to_lowercase(), candidate.to_lowercase())
-    };
-    if query.is_empty() || candidate == query {
-        return Some(0);
-    }
-    if candidate.starts_with(&query) {
-        return Some(1);
-    }
-    let mut found = false;
-    for (index, _) in candidate.char_indices().filter(|(index, _)| candidate[*index..].starts_with(&query)) {
-        found = true;
-        if candidate[..index].chars().next_back().is_some_and(|c| !c.is_alphanumeric()) {
-            return Some(2);
-        }
-    }
-    found.then_some(3)
-}
-
-/// Original UTF-8 byte ranges of all matching fragments, merged when overlapping.
-pub fn match_ranges(query: &str, candidate: &str, case_sensitive: bool) -> Vec<std::ops::Range<usize>> {
-    let mut folded = String::new();
-    let mut positions = Vec::new();
-    for (start, ch) in candidate.char_indices() {
-        let part = if case_sensitive { ch.to_string() } else { ch.to_lowercase().collect() };
-        positions.extend(std::iter::repeat((start, start + ch.len_utf8())).take(part.len()));
-        folded.push_str(&part);
-    }
-    let mut ranges = Vec::new();
-    for term in query.split_whitespace() {
-        let term = if case_sensitive { term.to_owned() } else { term.to_lowercase() };
-        for (start, _) in folded.char_indices() {
-            if folded[start..].starts_with(&term) {
-                ranges.push(positions[start].0..positions[start + term.len() - 1].1);
-            }
-        }
-    }
-    ranges.sort_by_key(|r| (r.start, r.end));
-    let mut merged: Vec<std::ops::Range<usize>> = Vec::new();
-    for range in ranges {
-        if let Some(last) = merged.last_mut() {
-            if range.start <= last.end { last.end = last.end.max(range.end); continue; }
-        }
-        merged.push(range);
-    }
-    merged
-}
-
-/// Compare ASCII digit runs numerically without integer conversion or overflow.
-/// Leading zeros are ignored for numeric comparison; original text breaks ties.
-pub fn natural_cmp(a: &str, b: &str) -> std::cmp::Ordering {
-    use std::cmp::Ordering;
-    let (mut x, mut y) = (a.as_bytes(), b.as_bytes());
-    while !x.is_empty() && !y.is_empty() {
-        let order = if x[0].is_ascii_digit() && y[0].is_ascii_digit() {
-            let nx = x.iter().take_while(|c| c.is_ascii_digit()).count();
-            let ny = y.iter().take_while(|c| c.is_ascii_digit()).count();
-            let dx = &x[..nx];
-            let dy = &y[..ny];
-            let dx = &dx[dx.iter().take_while(|&&c| c == b'0').count()..];
-            let dy = &dy[dy.iter().take_while(|&&c| c == b'0').count()..];
-            x = &x[nx..];
-            y = &y[ny..];
-            dx.len().cmp(&dy.len()).then_with(|| dx.cmp(dy))
-        } else {
-            let order = x[0].cmp(&y[0]);
-            x = &x[1..];
-            y = &y[1..];
-            order
-        };
-        if order != Ordering::Equal { return order; }
-    }
-    x.len().cmp(&y.len()).then_with(|| a.cmp(b))
-}
+// Preserve Selio's public compatibility API and its established AND-term,
+// overlapping fragment highlighting and case-sensitive natural ordering.
+pub use rust_common_matching::path_terms::{match_rank, match_ranges, natural_cmp, Query as PathQuery};
 
 #[cfg(test)]
 mod tests {
@@ -154,6 +59,20 @@ mod tests {
         assert_eq!(match_rank("git", "work/git", false), Some(2));
         assert_eq!(match_rank("git", "digital", false), Some(3));
         assert_eq!(match_rank("git", "mail", false), None);
+    }
+
+    #[test]
+    fn legacy_query_is_not_smart_or_fuzzy() {
+        assert_eq!(match_rank("*.py", "main.py", false), None);
+        assert_eq!(match_rank("^main", "main.py", false), None);
+        assert_eq!(match_rank("my-share", "my_share", false), None);
+        assert_eq!(match_rank("githu git", "github", false), Some(9));
+        assert_eq!(match_ranges("alpha missing", "alpha", false), vec![0..5]);
+        assert!(natural_cmp("A2", "a1").is_lt());
+        assert!(natural_cmp("x01", "x1").is_lt());
+        let compiled = PathQuery::new("GIT alpha", false);
+        assert_eq!(compiled.rank("old/Git/alpha2.py"), Some(2));
+        assert_eq!(compiled.rank("old/Git/beta.py"), None);
     }
 
     #[test]
