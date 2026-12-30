@@ -184,3 +184,14 @@ geometry share the additional column-header height. X11 reads
 _NET_WM_DESKTOP and _NET_DESKTOP_NAMES; Windows queries process identity
 and the public IVirtualDesktopManager for membership and GUID grouping,
 without undocumented desktop names/order or changing desktop assignment.
+
+
+The Windows packaged catalogue now combines independent StartLayout,
+Shell AppsFolder and Terminal manifest sources in a bounded worker. The
+fixed PowerShell script is encoded as UTF-16LE for reliable delivery; only
+validated package identities are accepted. App activation prefers the
+public ApplicationActivationManager in a local server; ShellExecute and
+the enabled Terminal execution alias are fallbacks. The alias is resolved
+only at its known per-user path, not through arbitrary PATH discovery.
+Windows-only presentation compacts long labels and excludes recognized
+administrative setup links; Linux discovery and the updater are unchanged.

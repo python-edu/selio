@@ -190,3 +190,14 @@ application-name search. Numeric-only queries now select stable row IDs,
 not workspace numbers. X11 uses native EWMH labels. Windows uses public
 membership and GUID group labels rather than claiming actual Task View
 desktop numbers. Both native builds and activation behaviour need testing.
+
+
+## Windows application catalogue correction
+
+Windows at 9f8c405 built, tested and installed successfully; the user
+confirmed the new layout and reported that Applications still had 94
+entries and no Terminal. The catalogue query's output formatting was
+fragile. Use independent StartApps, AppsFolder and Terminal manifest sources,
+a known enabled alias fallback, short Windows-only labels and recognized
+setup-action filtering. Windows manual verification is pending; Linux is
+already accepted and its provider is unchanged.

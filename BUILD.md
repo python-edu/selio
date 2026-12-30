@@ -227,3 +227,15 @@ Current/Other group labels on multiple virtual desktops, unavailable
 membership, and whether the OS grants foreground activation. The public
 virtual desktop API does not provide Task View ordering/names; the Other
 numbers are snapshot-local group labels, not OS desktop numbers.
+
+
+### Windows packaged catalogue follow-up
+
+Verify Terminal is displayed and searchable as Terminal even with localized
+package names. Enter should activate the installed application, not execute
+the search text. Verify another installed Store app, normal Start Menu
+shortcuts, short labels, Visual Studio prompt names and excluded VPN setup
+links. In Windows PowerShell, compare the catalogue with Get-StartApps,
+Get-AppxPackage -Name 'Microsoft.WindowsTerminal*' and the presence of the
+per-user Microsoft/WindowsApps/wt.exe alias. Check that the Linux list is
+unchanged. Both locked suites and a native Windows launch test are required.

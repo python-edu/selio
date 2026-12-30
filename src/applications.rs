@@ -11,18 +11,22 @@ pub struct Application {
     id: String,
     #[cfg(windows)]
     packaged: bool,
+    #[cfg(windows)]
+    alias: bool,
 }
 
 impl Application {
     fn new(name: String, path: PathBuf, id: String) -> Self {
         let name = short_name(&name);
-        Self { label: name.clone(), name, path, id, #[cfg(windows)] packaged: false }
+        Self { label: name.clone(), name, path, id, #[cfg(windows)] packaged: false, #[cfg(windows)] alias: false }
     }
 
     /// The caller can wait in a worker; no command is constructed from user input.
     pub fn launch(&self) -> io::Result<()> {
         #[cfg(windows)]
-        if self.packaged { return platform::launch(&self.path); }
+        if self.packaged { return platform::launch_packaged(&self.id, &self.path); }
+        #[cfg(windows)]
+        if self.alias { return platform::launch_alias(&self.path); }
         if !self.path.is_file() { return Err(io::Error::other("Application entry no longer exists")); }
         platform::launch(&self.path)
     }
@@ -68,15 +72,17 @@ pub(crate) fn compact(text: &str, max: usize) -> String {
 fn finish(mut apps: Vec<Application>) -> Vec<Application> {
     apps.retain(|app| !app.name.is_empty());
     apps.sort_by(|a,b| crate::natural_cmp(&a.name.to_lowercase(), &b.name.to_lowercase()).then_with(|| a.id.cmp(&b.id)));
+    #[cfg(windows)]
+    for app in &mut apps { app.label = compact(&app.name, 32); }
     let mut totals = HashMap::new();
-    for app in &apps { *totals.entry(app.name.to_lowercase()).or_insert(0usize) += 1; }
+    for app in &apps { *totals.entry(app.label.to_lowercase()).or_insert(0usize) += 1; }
     let mut seen = HashMap::new();
     for app in &mut apps {
-        let key = app.name.to_lowercase();
+        let key = app.label.to_lowercase();
         if totals[&key] > 1 {
             let number = seen.entry(key).or_insert(0usize);
             *number += 1;
-            app.label = format!("{} ({})", app.name, number);
+            app.label = format!("{} ({})", app.label, number);
         }
     }
     apps
@@ -282,7 +288,28 @@ mod platform {
 #[cfg(windows)]
 mod platform {
     use super::*;
-    use std::{env, ffi::c_void, os::windows::{ffi::OsStrExt, process::CommandExt}, process::{Command, Stdio}};
+    use std::{env, ffi::c_void, io::{Read, Seek, SeekFrom}, os::windows::{ffi::OsStrExt, process::CommandExt},
+        process::{Command, Stdio}, time::{Duration, Instant}};
+
+    fn windows_name(name: &str) -> Option<String> {
+        let name = name.trim();
+        let lower = name.to_ascii_lowercase();
+        if name.is_empty() || name.chars().any(char::is_control) { return None; }
+        // The vendor installs administrative action links alongside apps.
+        // Leave genuine system utilities and special launch modes available.
+        if (lower.starts_with("add a new ") || lower.starts_with("remove a "))
+            && lower.contains("virtual network adapter") { return None; }
+        if lower == "tco certified" || lower.starts_with("uninstall ") { return None; }
+        for (prefix, suffix) in [
+            ("Developer Command Prompt for VS ", "Command Prompt"),
+            ("Developer PowerShell for VS ", "PowerShell"),
+        ] {
+            if let Some(version) = name.strip_prefix(prefix) {
+                return Some(format!("VS {version} {suffix}"));
+            }
+        }
+        Some(name.to_owned())
+    }
 
     fn discover_in(roots: &[PathBuf], cancelled: &impl Fn() -> bool) -> Vec<Application> {
         let mut apps = Vec::new();
@@ -295,8 +322,8 @@ mod platform {
                 let Some(id) = path.strip_prefix(root).ok().and_then(|p| p.to_str()) else { continue; };
                 let id = id.to_owned();
                 if !seen.insert(id.to_lowercase()) { continue; }
-                let Some(name) = path.file_stem().and_then(|s| s.to_str()).filter(|s| !s.is_empty() && !s.chars().any(char::is_control)) else { continue; };
-                apps.push(Application::new(name.to_owned(), path, id));
+                let Some(name) = path.file_stem().and_then(|s| s.to_str()).and_then(windows_name) else { continue; };
+                apps.push(Application::new(name, path, id));
             }
         }
         apps
@@ -308,6 +335,13 @@ mod platform {
         let mut apps = discover_in(&roots, cancelled);
         if !cancelled() {
             apps.extend(packaged_apps(cancelled));
+            if !cancelled() && !apps.iter().any(|a| a.name.eq_ignore_ascii_case("Terminal")) {
+                if let Some(path) = terminal_alias() {
+                    let mut item = Application::new("Terminal".into(), path, "Windows Terminal execution alias".into());
+                    item.alias = true;
+                    apps.push(item);
+                }
+            }
         }
         Ok(apps)
     }
@@ -321,25 +355,179 @@ mod platform {
             let (family, app) = id.split_once('!')?;
             if !family.contains('_') || family.is_empty() || app.is_empty()
                 || !id.bytes().all(|b| b.is_ascii_alphanumeric() || b"_.-!".contains(&b))
-                || app.contains('!') || !seen.insert(id.to_ascii_lowercase()) { return None; }
+                || app.contains('!') { return None; }
             let name = name.trim();
             if name.is_empty() || name.chars().any(char::is_control) { return None; }
-            let mut item = Application::new(name.to_owned(), PathBuf::from(format!(r"shell:AppsFolder\{id}")), id.to_owned());
+            let family_lower = family.to_ascii_lowercase();
+            let name = if family_lower.starts_with("microsoft.windowsterminalpreview_") { "Terminal Preview" }
+                else if family_lower.starts_with("microsoft.windowsterminal_") { "Terminal" }
+                else { name };
+            let name = windows_name(name)?;
+            if !seen.insert(id.to_ascii_lowercase()) { return None; }
+            let mut item = Application::new(name, PathBuf::from(format!(r"shell:AppsFolder\{id}")), id.to_owned());
             item.packaged = true;
             Some(item)
         }).collect()
     }
 
+    // The enabled app-execution alias is a real per-user entry, not a
+    // guessed executable from the query or a PATH search.
+    fn terminal_alias() -> Option<PathBuf> {
+        let path = PathBuf::from(env::var_os("LOCALAPPDATA")?).join(r"Microsoft\WindowsApps\wt.exe");
+        if !path.is_absolute() { return None; }
+        let metadata = fs::symlink_metadata(&path).ok()?;
+        (!metadata.is_dir()).then_some(path)
+    }
+
+    // PowerShell expects UTF-16LE Base64 for EncodedCommand. This transports
+    // a fixed multiline script without Windows command-line quote parsing.
+    fn encoded_command(script: &str) -> String {
+        const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        let data: Vec<u8> = script.encode_utf16().flat_map(u16::to_le_bytes).collect();
+        let mut encoded = String::new();
+        for group in data.chunks(3) {
+            let a = group[0];
+            let b = group.get(1).copied().unwrap_or(0);
+            let c = group.get(2).copied().unwrap_or(0);
+            encoded.push(ALPHABET[(a >> 2) as usize] as char);
+            encoded.push(ALPHABET[(((a & 3) << 4) | (b >> 4)) as usize] as char);
+            encoded.push(if group.len() > 1 { ALPHABET[(((b & 15) << 2) | (c >> 6)) as usize] as char } else { '=' });
+            encoded.push(if group.len() > 2 { ALPHABET[(c & 63) as usize] as char } else { '=' });
+        }
+        encoded
+    }
+
     fn packaged_apps(cancelled: &impl Fn() -> bool) -> Vec<Application> {
         let Some(root) = env::var_os("SystemRoot").map(PathBuf::from).filter(|p| p.is_absolute()) else { return vec![]; };
         let exe = root.join(r"System32\WindowsPowerShell\v1.0\powershell.exe");
-        // A fixed script, no query or output ever evaluated as PowerShell.
-        let script = r#"$ErrorActionPreference = 'Stop'; [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); Get-StartApps | ForEach-Object { if ($_.AppID -like '*!*') { [Console]::WriteLine(('{0}' + [char]9 + '{1}') -f $_.AppID, $_.Name) } }"#;
-        let Ok(output) = Command::new(exe).args(["-NoProfile", "-NonInteractive", "-Command", script])
-            .creation_flags(0x08000000).stdin(Stdio::null()).stderr(Stdio::null()).output() else { return vec![]; };
-        if cancelled() || !output.status.success() { return vec![]; }
-        let Ok(text) = String::from_utf8(output.stdout) else { return vec![]; };
-        parse_packaged(&text)
+        // Fixed script only. Write each ID and name with a single argument;
+        // avoid PowerShell's method-call comma/format-operator ambiguity.
+        // Query independent catalogues so a missing module does not hide apps.
+        let script = r#"
+[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+$ErrorActionPreference = 'Stop'
+function Emit([string]$id, [string]$name) {
+    if ($id -like '*!*' -and -not [string]::IsNullOrWhiteSpace($name)) {
+        [Console]::WriteLine($id + [char]9 + $name)
+    }
+}
+try {
+    Get-StartApps | ForEach-Object { Emit ([string]$_.AppID) ([string]$_.Name) }
+} catch {}
+try {
+    $shell = New-Object -ComObject Shell.Application
+    $folder = $shell.Namespace('shell:AppsFolder')
+    if ($null -ne $folder) {
+        foreach ($item in $folder.Items()) {
+            try {
+                $id = [string]$item.ExtendedProperty('System.AppUserModel.ID')
+                if ($id -notlike '*!*') { $id = [string]$item.Path }
+                Emit $id ([string]$item.Name)
+            } catch {}
+        }
+    }
+} catch {}
+try {
+    Get-AppxPackage -Name 'Microsoft.WindowsTerminal*' | ForEach-Object {
+        $pkg = $_
+        $manifest = Get-AppxPackageManifest -Package $pkg.PackageFullName
+        foreach ($app in $manifest.Package.Applications.Application) {
+            if ($app.Id -eq 'App') {
+                $name = if ($pkg.Name -like '*Preview*') { 'Terminal Preview' } else { 'Terminal' }
+                Emit ($pkg.PackageFamilyName + '!' + $app.Id) $name
+            }
+        }
+    }
+} catch {}
+"#;
+        // A temporary stdout file avoids pipe deadlock and allows us to keep
+        // partial results when a catalogue stalls. Never block GUI shutdown.
+        let Ok(mut output) = tempfile::tempfile() else { return vec![]; };
+        let Ok(stdout) = output.try_clone() else { return vec![]; };
+        let encoded = encoded_command(script);
+        let Ok(mut child) = Command::new(exe).args(["-NoProfile", "-NonInteractive", "-STA", "-EncodedCommand", &encoded])
+            .creation_flags(0x08000000).stdin(Stdio::null()).stdout(Stdio::from(stdout)).stderr(Stdio::null()).spawn() else { return vec![]; };
+        let started = Instant::now();
+        loop {
+            match child.try_wait() {
+                Ok(Some(_)) => break,
+                Ok(None) if !cancelled() && started.elapsed() < Duration::from_secs(8) => std::thread::sleep(Duration::from_millis(40)),
+                _ => { let _ = child.kill(); let _ = child.wait(); break; }
+            }
+        }
+        if cancelled() || output.seek(SeekFrom::Start(0)).is_err() { return vec![]; }
+        let mut bytes = Vec::new();
+        if output.take(4 * 1024 * 1024).read_to_end(&mut bytes).is_err() { return vec![]; }
+        let text = String::from_utf8_lossy(&bytes);
+        parse_packaged(text.trim_start_matches('\u{feff}'))
+    }
+
+    pub(super) fn launch_alias(path: &Path) -> io::Result<()> {
+        // CreateProcess resolves the registered app execution alias; do not
+        // use cmd.exe or interpolate an executable name from search input.
+        Command::new(path).creation_flags(0x08000000).spawn()
+            .map(|_| ()).map_err(|_| io::Error::other("Terminal execution alias could not start"))
+    }
+
+    // ActivationManager is the documented AUMID activation interface. Use a
+    // local server because the picker exits after launch acceptance.
+    #[repr(C)]
+    struct Guid { a: u32, b: u16, c: u16, d: [u8; 8] }
+    #[repr(C)]
+    struct ActivationObject { vtable: *const ActivationVtable }
+    #[repr(C)]
+    struct ActivationVtable {
+        query_interface: extern "system" fn(*mut ActivationObject, *const Guid, *mut *mut c_void) -> i32,
+        add_ref: extern "system" fn(*mut ActivationObject) -> u32,
+        release: extern "system" fn(*mut ActivationObject) -> u32,
+        activate: extern "system" fn(*mut ActivationObject, *const u16, *const u16, u32, *mut u32) -> i32,
+    }
+
+    fn activate_aumid(id: &str) -> io::Result<()> {
+        #[link(name = "ole32")]
+        extern "system" {
+            fn CoInitializeEx(reserved: *mut c_void, flags: u32) -> i32;
+            fn CoCreateInstance(clsid: *const Guid, outer: *mut c_void, context: u32,
+                iid: *const Guid, object: *mut *mut c_void) -> i32;
+            fn CoUninitialize();
+        }
+        const CLSID: Guid = Guid { a: 0x45ba127d, b: 0x10a8, c: 0x46ea, d: [0x8a,0xb7,0x56,0xea,0x90,0x78,0x94,0x3c] };
+        const IID: Guid = Guid { a: 0x2e941141, b: 0x7f97, c: 0x4756, d: [0xba,0x1d,0x9d,0xec,0xde,0x89,0x4a,0x3d] };
+        let id: Vec<u16> = id.encode_utf16().chain(Some(0)).collect();
+        if unsafe { CoInitializeEx(std::ptr::null_mut(), 2) } < 0 { return Err(io::Error::other("Cannot initialize app activation")); }
+        let mut object = std::ptr::null_mut();
+        let hr = unsafe { CoCreateInstance(&CLSID, std::ptr::null_mut(), 4, &IID, &mut object) };
+        let result = if hr >= 0 && !object.is_null() {
+            let object: *mut ActivationObject = object.cast();
+            let vtable = unsafe { &*(*object).vtable };
+            let mut pid = 0;
+            let status = (vtable.activate)(object, id.as_ptr(), std::ptr::null(), 2, &mut pid); // AO_NOERRORUI
+            (vtable.release)(object);
+            status >= 0
+        } else { false };
+        unsafe { CoUninitialize(); }
+        if result { Ok(()) } else { Err(io::Error::other("Windows did not activate the packaged application")) }
+    }
+
+    pub(super) fn launch_packaged(id: &str, path: &Path) -> io::Result<()> {
+        // Prefer the registered identity. Retain the shell namespace and
+        // verified Terminal execution alias as fallbacks.
+        if activate_aumid(id).is_ok() { return Ok(()); }
+        match launch(path) {
+            Ok(()) => Ok(()),
+            Err(error) if id.to_ascii_lowercase().starts_with("microsoft.windowsterminal_") => {
+                if let Some(alias) = terminal_alias() { launch_alias(&alias) } else { Err(error) }
+            }
+            Err(error) => Err(error),
+        }
+    }
+
+    #[cfg(test)]
+    #[test]
+    fn powershell_command_encoding_is_utf16le() {
+        assert_eq!(encoded_command("A"), "QQA=");
+        assert_eq!(encoded_command("AB"), "QQBCAA==");
+        assert_eq!(encoded_command("ABC"), "QQBCAEMA");
     }
 
     #[cfg(test)]
@@ -350,6 +538,22 @@ mod platform {
         assert!(apps[0].packaged);
         assert_eq!(apps[0].name, "Terminal");
         assert_eq!(apps[0].path, PathBuf::from(r"shell:AppsFolder\Microsoft.WindowsTerminal_8wekyb3d8bbwe!App"));
+    }
+
+    #[cfg(test)]
+    #[test]
+    fn windows_actions_are_not_application_names() {
+        assert_eq!(windows_name("Add a new dco-win virtual network adapter"), None);
+        assert_eq!(windows_name("Add a new TAP-Windows6 virtual network adapter"), None);
+        assert_eq!(windows_name("Developer PowerShell for VS 2022").as_deref(), Some("VS 2022 PowerShell"));
+        assert_eq!(windows_name("Computer Management").as_deref(), Some("Computer Management"));
+        let apps = parse_packaged("Microsoft.WindowsTerminal_8wekyb3d8bbwe!App\tLocalized name\nMicrosoft.WindowsTerminal_8wekyb3d8bbwe!App\tTerminal\nMicrosoft.WindowsTerminalPreview_8wekyb3d8bbwe!App\tPreview");
+        assert_eq!(apps.len(), 2);
+        assert_eq!(apps[0].name, "Terminal");
+        assert_eq!(apps[1].name, "Terminal Preview");
+        let list = finish(vec![Application::new("A very long application name for display purposes".into(),PathBuf::from("a"),"a".into())]);
+        assert!(list[0].label.ends_with('…'));
+        assert!(list[0].name.len() > list[0].label.chars().count());
     }
 
     #[cfg(test)]

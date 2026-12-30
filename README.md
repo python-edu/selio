@@ -109,10 +109,15 @@ to launch Applications (other modes do not require it).
 
 Windows discovers user and common Start Menu Programs `.lnk` files
 and invokes the exact shortcut via the Windows shell. In addition, the
-Windows PowerShell Get-StartApps catalogue supplements entries for packaged
-apps (e.g. Terminal) using their registered AppUserModelID. If the catalogue
-is unavailable the shortcut list still works; arbitrary PATH commands are
-not enumerated. The search is not an exact replica of Windows Search.
+Windows packaged-app catalogue combines Get-StartApps and the Shell
+AppsFolder enumeration using registered AppUserModelIDs. Terminal additionally
+uses its installed package manifest and enabled per-user wt.exe execution alias
+if needed. Activation uses the documented AUMID activation interface, with
+shell/Terminal alias fallbacks. If a catalogue is unavailable the other sources
+and shortcut list still work; arbitrary PATH commands are not enumerated.
+Windows labels are limited to 32 graphemes (plus ellipsis/duplicate suffix);
+the original normalized application name remains searchable. Known setup
+actions such as adding VPN network adapters and uninstall links are not apps. The search is not an exact replica of Windows Search.
 
 ### Running apps
 
