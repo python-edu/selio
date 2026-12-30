@@ -24,14 +24,14 @@ Linux (X11 and Wayland) and Windows are primary desktop platforms. Android is a 
 | Application launcher | Required | Optional |
 | Interactive configuration | Required | Required |
 
-Volume, Wi-Fi, Bluetooth, clipboard history and window switching are deferred.
+Volume, Wi-Fi, Bluetooth and clipboard history are deferred.
 
 ## Interaction
 
 - Desktop invocation from terminal, application menu, global shortcut or another program.
-- Windows listener: Alt+P opens Passwords, Alt+F opens Files; a conflict must not disable the other registered shortcut. Linux shortcuts remain user-managed and the installer does not change window-manager settings.
+- Windows listener: Alt+P opens Passwords, Alt+F opens Files, Alt+A opens Applications, Alt+D opens Running apps; a conflict must not disable other registered shortcuts. Active i3 installations configure Mod+A/D only, back up and validate config changes, and preserve unrelated bindings. Other desktops remain user-managed.
 - Same graphical interface regardless of invocation; no duplicate visible windows.
-- Searchable main menu and mode-specific search. Preserve main menu order: Passwords, Files, Applications, Windows, optional Manage passwords, Set (muted red), including when filtered. Global search must not automatically enumerate sensitive sources or scan entire disks.
+- Searchable main menu and mode-specific search. Preserve main menu order: Passwords, Files, Applications, Running apps, optional Manage passwords, Set (muted red), including when filtered. Global search must not automatically enumerate sensitive sources or scan entire disks.
 - Direct mode invocation; keyboard-first desktop operation, mouse support and touch-friendly Android operation. A directly invoked graphical mode closes with Escape from its root picker (same guarded exit as Ctrl+Q). Temporary views, help, confirmations and pending copies take precedence and Escape cancels them without exiting. Invocation without a mode exposes the main menu and keeps Escape back/cancel navigation.
 - Scope mode-specific shortcuts to the active picker/field; Ctrl+D selects a location in Files and requests confirmed deletion in editable Passwords. Keep ordinary text keys, quit, help, Escape and confirmations fixed. Support optional TOML overrides, exact modifier matching, within-context conflict validation and safe default fallback with a visible warning. F1 uses the effective bindings in the active page or modal, and help must never activate the view behind it.
 - Close after successful actions where appropriate; Escape cancels. No mandatory desktop background process except where platform capabilities require it.
@@ -43,22 +43,21 @@ Volume, Wi-Fi, Bluetooth, clipboard history and window switching are deferred.
 
 - Discover installed GUI/application menu entries on Linux and Windows.
   Linux uses XDG desktop entries and their precedence, localized names
-  and visibility rules; Windows uses native Start Menu shortcuts.
+  and visibility rules; Windows uses native Start Menu shortcuts plus packaged Start catalogue identities.
 - Search application names through shared Smart/explicit search modes.
   Preserve separate identity even for identical display names; launch only
   the selected registered entry. Never execute arbitrary query text.
 - Discover and launch outside the GUI event loop. Open directly with
   `selio apps`; close after accepted activation, show errors in the picker.
-  Do not auto-modify window-manager or system-wide shortcuts.
-- First implementation covers Linux desktop entries and Windows Start Menu
-  shortcut files, not command execution, packaged apps without shortcut
-  files, or window switching.
+  Only the per-user installer may configure eligible active i3 shortcuts.
+- Cover Linux desktop entries, Windows Start Menu shortcuts and packaged
+  Start catalogue identities, not arbitrary command execution.
 
-## Running windows
+## Running apps
 
 - A separate searchable window picker is available from the main menu and
   `selio windows`. Tab and the header switch between Applications and
-  Windows; retain the query. Enter focuses the selected existing window.
+  Running apps; retain the query. Enter focuses the selected existing window.
 - Maintain native window identities separately from titles, exclude the
   picker itself and non-task windows, revalidate before activation, and
   keep the picker open on errors. Never store or log window titles.
@@ -153,3 +152,5 @@ Control lists and password management name creation retain their literal behavio
 File query changes must not narrow by previous Smart matches (Smart is not
 monotonic). Preserve full-corpus matching, native paths and cancellation while
 keeping the visible result list bounded.
+
+- Applications / Running apps use clearly separated header labels, with an orange underlined active label. Keep the existing selio windows command.

@@ -409,7 +409,7 @@ impl Picker {
             if entry == "Manage passwords" { self.management = Default::default(); self.load_passwords(Page::Manage); return; }
             if entry == "Files" { self.resume_files(None); }
             else if entry == "Applications" { self.load_applications(); }
-            else if entry == "Windows" { self.load_windows(); }
+            else if entry == "Running apps" { self.load_windows(); }
             else if entry == "Set" { self.settings_page(SettingsPage::Root); }
             else { self.load(); }
             return;
@@ -719,7 +719,7 @@ impl ApplicationHandler for Picker {
                         let y = self.mouse.1;
                         let boundary = header_hint_x(w.inner_size().width as usize,scale,render::text_width(&font,self.help_hint()));
                         let first_start = (20.0 * scale).round();
-                        let end = (second + render::text_width_at(&font,"Windows",19.0)) as f64;
+                        let end = (second + render::text_width_at(&font,"Running apps",19.0)) as f64;
                         if y >= 0.0 && y < (46.0 * scale).round() && x >= first_start && x < end.min(boundary as f64) {
                             if (x < second as f64 && self.page == Page::Windows) || (x >= second as f64 && self.page == Page::Applications) {
                                 self.switch_app_page();
@@ -752,7 +752,7 @@ impl ApplicationHandler for Picker {
 }
 fn app_tab_positions(font: &render::ScaledFont) -> (usize,usize) {
     let left = (20.0 * font.scale).round() as usize;
-    let second = left + render::text_width_at(font,"Applications  /  ",19.0);
+    let second = left + render::text_width_at(font,"Applications",19.0) + (36.0 * font.scale).round() as usize;
     (left, second)
 }
 
@@ -775,7 +775,7 @@ fn files_destination(saved: Option<(PathBuf, String)>, location: Option<PathBuf>
 }
 
 fn menu_entries() -> Vec<String> {
-    vec!["Passwords".into(), "Files".into(), "Applications".into(), "Windows".into(), #[cfg(feature = "password-edit")] "Manage passwords".into(), "Set".into()]
+    vec!["Passwords".into(), "Files".into(), "Applications".into(), "Running apps".into(), #[cfg(feature = "password-edit")] "Manage passwords".into(), "Set".into()]
 }
 pub fn open(passwords:bool, files:Option<PathBuf>)->io::Result<()> {
     open_impl(passwords, files, None, None)
@@ -870,7 +870,7 @@ mod tests {
     }
     #[test]
     fn main_menu_order() {
-        assert_eq!(menu_entries(), vec!["Passwords", "Files", "Applications", "Windows", #[cfg(feature = "password-edit")] "Manage passwords", "Set"]);
+        assert_eq!(menu_entries(), vec!["Passwords", "Files", "Applications", "Running apps", #[cfg(feature = "password-edit")] "Manage passwords", "Set"]);
     }
     #[test]
     fn settings_navigation() {

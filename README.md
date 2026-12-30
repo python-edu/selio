@@ -10,7 +10,7 @@ The desktop launcher supports Linux and Windows. Android is planned.
 
 See REQUIREMENTS.md, ARCHITECTURE.md, BUILD.md and PROJECT_STATUS.md.
 
-The main menu preserves the order Passwords, Files, Applications, Windows, Manage passwords (when enabled), Set, even when filtered. Set uses a muted red label. Run `selio` without arguments to access all modes. Direct graphical invocation (`selio files [DIRECTORY]`, `selio pass`, `selio apps` or `selio windows`, including their configured global shortcuts) stays in that mode: Esc quits from its root picker, but first cancels temporary views (the location list, help, a confirmation or a pending copy). Ctrl+Q quits from any view. Submitted password writes/deletions cannot be interrupted. When started from the main menu, Esc retains its usual back/cancel behavior.
+The main menu preserves the order Passwords, Files, Applications, Running apps, Manage passwords (when enabled), Set, even when filtered. Set uses a muted red label. Run `selio` without arguments to access all modes. Direct graphical invocation (`selio files [DIRECTORY]`, `selio pass`, `selio apps` or `selio windows`, including their configured global shortcuts) stays in that mode: Esc quits from its root picker, but first cancels temporary views (the location list, help, a confirmation or a pending copy). Ctrl+Q quits from any view. Submitted password writes/deletions cannot be interrupted. When started from the main menu, Esc retains its usual back/cancel behavior.
 
 ### Developer workflow
 
@@ -32,7 +32,7 @@ On Debian 13 with i3/X11, add this line to the active i3 configuration (typicall
 bindsym Mod1+p exec --no-startup-id ~/.local/bin/selio
 ```
 
-Check for an existing binding, then run `i3 -C -c ~/.config/i3/config && i3-msg reload`. This opens the Selio main menu, as verified on Legion. Append `pass` to open the password picker directly. The installer leaves i3 configuration untouched; remove the binding manually if no longer needed. Selio draws its own subtle 1-pixel dark gray border on Linux. To remove the duplicate window-manager border in i3, replace any previous Selio border rule with `for_window [class="^selio$"] border none`, placed after generic border rules, and validate/reload the config. Windows uses its normal OS border. On Windows the installed launcher registers Alt+P for the password picker and Alt+F for Files automatically. Alt+F can conflict with application File menus; a registration conflict does not disable the other shortcut. Files opens in the listener working directory (the user's home directory for the installed listener). On Linux configure shortcuts through the desktop environment or window manager; for i3, if Alt+F is unused:
+Check for an existing binding, then run `i3 -C -c ~/.config/i3/config && i3-msg reload`. This opens the Selio main menu, as verified on Legion. Append `pass` to open the password picker directly. The installer manages only Mod+A and Mod+D in an active i3 session; password/file bindings and window rules remain yours. Selio draws its own subtle 1-pixel dark gray border on Linux. To remove the duplicate window-manager border in i3, replace any previous Selio border rule with `for_window [class="^selio$"] border none`, placed after generic border rules, and validate/reload the config. Windows uses its normal OS border. On Windows the installed launcher registers Alt+P for Passwords, Alt+F for Files, Alt+A for Applications and Alt+D for Running apps automatically. Global Alt shortcuts can conflict with application or OS shortcuts; a registration conflict does not disable other shortcuts. Files opens in the listener working directory (the user's home directory for the installed listener). On Linux configure shortcuts through the desktop environment or window manager; for i3, if Alt+F is unused:
 
 ```text
 bindsym Mod1+f exec --no-startup-id ~/.local/bin/selio files
@@ -78,7 +78,7 @@ save = "Ctrl+S"
 
 Omit any default assignment. Use Ctrl or Alt with a single ASCII letter,
 Enter, Up, Down, Left, Right or Delete. Ctrl+A/C/X/V/Q and the OS launcher
-keys Alt+F/P are reserved (Ctrl+C is permitted only for Files copy_path,
+keys Alt+F/P (and on Windows Alt+A/D) are reserved (Ctrl+C is permitted only for Files copy_path,
 after text-selection copying). The same key may be used in different
 contexts; duplicates within one context, unknown settings or invalid keys
 cause the entire shortcut map to use defaults with a warning in F1.
@@ -108,17 +108,18 @@ or Wayland specifically. On a minimal installation GIO must be present
 to launch Applications (other modes do not require it).
 
 Windows discovers user and common Start Menu Programs `.lnk` files
-and invokes the exact shortcut via the Windows shell. Packaged apps
-without Start Menu shortcut files, arbitrary PATH commands and window
-switching are outside this first implementation. No OS hotkey is changed
-automatically; after testing on i3, use the existing Rofi launcher binding
-with `/home/YOUR_USER/.local/bin/selio apps` (adapt to your own installation path).
+and invokes the exact shortcut via the Windows shell. In addition, the
+Windows PowerShell Get-StartApps catalogue supplements entries for packaged
+apps (e.g. Terminal) using their registered AppUserModelID. If the catalogue
+is unavailable the shortcut list still works; arbitrary PATH commands are
+not enumerated. The search is not an exact replica of Windows Search.
 
-### Running windows
+### Running apps
 
-Open Windows from the main menu or run `selio windows`. In Applications
-or Windows, Tab or a click on the other header label switches between
-installed applications and running windows, preserving the search query.
+Open Running apps from the main menu or run `selio windows` (the existing
+command is retained). In Applications or Running apps, Tab or a click on the
+other header label switches modes, preserving the query. The active label
+is orange and underlined, with a divider between the tabs.
 Enter launches an installed app or activates the selected existing window.
 Escape closes a direct invocation or returns to the main menu. F1 shows
 the current actions. The window list is refreshed when entering the mode;
@@ -129,8 +130,21 @@ and other compatible window managers. Windows uses native top-level
 window enumeration and foreground activation, which the OS may refuse.
 Native Wayland window switching is not implemented; Selio reports that
 capability as unavailable rather than showing a misleading Xwayland-only
-list. No window titles are logged or stored. Rofi bindings are deliberately
-retained until native window switching has been manually verified.
+list. No window titles are logged or stored.
+
+### Global application shortcuts
+
+On an active i3 session the installer (with Python 3 and i3 IPC available)
+configures Mod+A for Applications and Mod+D for Running apps. It replaces
+only simple Rofi drun/window bindings on those keys, including active
+included configuration files, or adds unused bindings after checking the
+configuration. Existing unrelated bindings cause setup to be skipped.
+The installer backs up modified files, validates the configuration,
+reloads i3, and rolls back if validation/reload fails. Uninstall restores
+the exact managed bindings where possible, not unrelated settings. Other
+desktop environments are unchanged. Existing password and file shortcuts
+are not altered. Windows registers Alt+A and Alt+D through the existing
+per-user listener, along with Alt+P and Alt+F.
 
 ### Search modes
 

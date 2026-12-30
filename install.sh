@@ -39,3 +39,15 @@ Terminal=false
 Categories=Utility;
 DESKTOP
 printf '%s\n' 'Selio installed in ~/.local/bin and registered in the desktop application menu.'
+
+# Only configure a running i3 session. Never change other desktops.
+if [ -f ./i3-hotkeys.py ]; then
+    install -m 644 ./i3-hotkeys.py "$bin/selio-i3-hotkeys.py"
+    if command -v i3-msg >/dev/null 2>&1; then
+        if command -v python3 >/dev/null 2>&1; then
+            python3 "$bin/selio-i3-hotkeys.py" install || printf '%s\n' 'Selio installed; i3 shortcut setup was skipped or rolled back.'
+        else
+            printf '%s\n' 'Python 3 unavailable; i3 shortcut setup was skipped.'
+        fi
+    fi
+fi

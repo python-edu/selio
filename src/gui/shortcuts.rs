@@ -62,6 +62,7 @@ impl Chord {
         } else {
             // OS launch shortcuts are separate (and may intercept these keys).
             matches!(self.trigger, Trigger::Letter(b'f' | b'p'))
+                || (cfg!(windows) && matches!(self.trigger, Trigger::Letter(b'a' | b'd')))
         }
     }
 }
@@ -171,10 +172,17 @@ mod tests {
         assert_eq!(b.action(Context::Passwords, &Key::Named(NamedKey::Delete), ModifiersState::CONTROL), None);
     }
     #[test]
+    fn application_hotkeys_reserved_only_on_windows() {
+        for chord in ["Alt+A", "Alt+D"] {
+            let text = format!("[shortcuts.files]\nlocations = '{chord}'");
+            assert_eq!(config(&text).is_err(), cfg!(windows));
+        }
+    }
+    #[test]
     fn partial_override_and_conflicts() {
-        let b = config("[shortcuts.files]\nlocations = 'Alt+D'\n[shortcuts.passwords]\ndelete = 'Alt+D'").unwrap();
-        assert_eq!(b.label(Action::Locations), "Alt+D");
-        assert_eq!(b.label(Action::DeletePassword), "Alt+D");
+        let b = config("[shortcuts.files]\nlocations = 'Alt+G'\n[shortcuts.passwords]\ndelete = 'Alt+G'").unwrap();
+        assert_eq!(b.label(Action::Locations), "Alt+G");
+        assert_eq!(b.label(Action::DeletePassword), "Alt+G");
         assert_eq!(b.label(Action::Parent), "Alt+Up");
         assert_eq!(b.action(Context::Files, &Key::Character("d".into()), ModifiersState::CONTROL), None);
         for text in [

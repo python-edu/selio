@@ -55,7 +55,7 @@ For source installation, use the commands below. Ready-built packages and public
 sh install.sh --password-edit  # or sh install.sh for read-only passwords
 ```
 
-Installs a separate executable in `~/.local/bin/selio` (replacing the old development symlink if present) and a desktop menu entry. The generated desktop entry uses the absolute installed executable path, so XDG application menus do not require `~/.local/bin` in the session PATH. Bare command-name launchers (for example Rofi run mode) and shell invocation by name still require that directory in their PATH; application launchers such as Rofi drun use the desktop entry. For Alt+P, configure your desktop/window manager as described in README.md. Run `sh uninstall.sh` to remove the installed executable and menu entry. Development builds no longer replace the installed executable; use `./target/release/selio` to test them.
+Installs a separate executable in `~/.local/bin/selio` (replacing the old development symlink if present) and a desktop menu entry. The generated desktop entry uses the absolute installed executable path, so XDG application menus do not require `~/.local/bin` in the session PATH. Bare command-name launchers (for example Rofi run mode) and shell invocation by name still require that directory in their PATH; application launchers such as Rofi drun use the desktop entry. The optional i3 helper configures Mod+A and Mod+D only in the active i3 session (Python 3 required); existing Alt+P/F bindings are user-managed. Other desktops are not modified. Run `sh uninstall.sh` to remove the installed executable and menu entry. Development builds no longer replace the installed executable; use `./target/release/selio` to test them.
 
 ### Windows
 
@@ -63,7 +63,7 @@ Installs a separate executable in `~/.local/bin/selio` (replacing the old develo
 powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -PasswordEdit
 ```
 
-Omit `-PasswordEdit` for read-only passwords. Before upgrading, close any open Selio window and copy non-secret text to replace the previous clipboard contents if needed. The installer refuses to overwrite an active installed picker or clipboard-owner process. The installer copies both executables into `%LOCALAPPDATA%\Programs\Selio`, creates a Start menu shortcut and starts a per-user hotkey listener (also at login). Alt+P opens the password picker; Alt+F opens Files. A registration conflict is reported in a dialog without disabling the other registered shortcut. Verify both hotkeys after installation. Run `powershell -NoProfile -ExecutionPolicy Bypass -File .\uninstall.ps1` with Selio closed to uninstall.
+Omit `-PasswordEdit` for read-only passwords. Before upgrading, close any open Selio window and copy non-secret text to replace the previous clipboard contents if needed. The installer refuses to overwrite an active installed picker or clipboard-owner process. The installer copies both executables into `%LOCALAPPDATA%\Programs\Selio`, creates a Start menu shortcut and starts a per-user hotkey listener (also at login). Alt+P opens Passwords; Alt+F opens Files; Alt+A opens Applications; Alt+D opens Running apps. A registration conflict is reported in a dialog without disabling the other registered shortcut. Verify all four hotkeys after installation. Run `powershell -NoProfile -ExecutionPolicy Bypass -File .\uninstall.ps1` with Selio closed to uninstall.
 
 ### Release checklist
 
@@ -176,8 +176,8 @@ For failure testing use a disposable desktop entry with an absent Exec
 program (do not launch arbitrary or untrusted desktop files); verify
 the picker stays open with an error. Reopen after adding/removing entries.
 Windows: verify user and common Start Menu shortcuts, nested groups,
-duplicate names, and a broken disposable .lnk. Windows Store-only apps
-without .lnk entries are not in the first implementation. Run both locked
+duplicate names, and a broken disposable .lnk. Packaged Windows apps (including Terminal) are discovered by Get-StartApps; verify a packaged entry launches, and that ordinary shortcuts still work.
+Run both locked
 test suites and installer tests; retain existing Files/Passwords checks.
 
 
@@ -193,3 +193,18 @@ header switching should preserve the query and refresh discovery. Test Esc
 from a direct invocation and via the main menu, F1 and held Tab. Verify
 the unsupported capability message on Wayland. Run both locked test suites;
 keep existing Rofi bindings until manual switching verification succeeds.
+
+
+### Application shortcuts and active-tab verification
+
+On Windows verify Terminal appears in Applications when installed, launch it,
+then activate the running window in Running apps. Check both direct hotkeys,
+Alt+A and Alt+D, at login and after reinstall; verify Alt+P/F remain working.
+On both platforms check Tab and mouse switching, query preservation, the
+orange underlined active label and the separation between labels at each DPI.
+
+On i3 test installation with the active included Rofi config, verify Mod+A
+and Mod+D, and verify other Rofi bindings are unchanged. Ensure an unrelated
+binding is not overwritten, repeat install is idempotent, validation failure
+rolls back, and uninstall restores the previous shortcuts. The isolated
+installer test stubs i3 IPC and validation; real i3 reload needs native testing.

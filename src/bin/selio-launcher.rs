@@ -2,9 +2,11 @@
 
 // A single listener serves all registered modes. IDs must be unique.
 #[cfg(any(windows, test))]
-const HOTKEYS: [(i32, u32, &str, &str); 2] = [
+const HOTKEYS: [(i32, u32, &str, &str); 4] = [
     (1, 0x50, "Alt+P", "pass"),
     (2, 0x46, "Alt+F", "files"),
+    (3, 0x41, "Alt+A", "apps"),
+    (4, 0x44, "Alt+D", "windows"),
 ];
 
 #[cfg(windows)]
@@ -75,6 +77,14 @@ mod tests {
     fn hotkeys_have_distinct_ids_and_modes() {
         assert_eq!(HOTKEYS[0], (1, 0x50, "Alt+P", "pass"));
         assert_eq!(HOTKEYS[1], (2, 0x46, "Alt+F", "files"));
-        assert_ne!(HOTKEYS[0].0, HOTKEYS[1].0);
+        assert_eq!(HOTKEYS[2], (3, 0x41, "Alt+A", "apps"));
+        assert_eq!(HOTKEYS[3], (4, 0x44, "Alt+D", "windows"));
+        for (i, left) in HOTKEYS.iter().enumerate() {
+            for right in &HOTKEYS[i+1..] {
+                assert_ne!(left.0, right.0);
+                assert_ne!(left.1, right.1);
+                assert_ne!(left.3, right.3);
+            }
+        }
     }
 }

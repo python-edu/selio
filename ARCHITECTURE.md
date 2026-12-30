@@ -67,11 +67,11 @@ The main menu filters without ranking or reordering. Generator control order is 
 
 The GUI scale multiplier is loaded once at startup and applied to logical window dimensions, rendering and mouse coordinates in addition to monitor DPI. Invalid values fall back to the platform default and are logged.
 
-Source installation builds the selected Cargo feature variant with the lockfile. Binary packages contain executables for the selected variant and reuse the per-user installers in binary mode. Linux uses a desktop entry and user-configured shortcut; Windows retains one launcher and hotkey listener for Alt+P (Passwords) and Alt+F (Files); registration and conflicts are handled independently. The updater is an explicit GUI action; there is no resident update service.
+Source installation builds the selected Cargo feature variant with the lockfile. Binary packages contain executables for the selected variant and reuse the per-user installers in binary mode. Linux uses a desktop entry plus an optional active-i3 shortcut helper; Windows retains one launcher and hotkey listener for Alt+P (Passwords), Alt+F (Files), Alt+A (Applications) and Alt+D (Running apps); registration and conflicts are handled independently. The updater is an explicit GUI action; there is no resident update service.
 
 Release archives are kept outside the bare Git repository. The two native build scripts optionally upload complete pairs through SSH/SCP. The server-side Selio publisher checks all four archive metadata records against main, creates or verifies the release tag, generates checksums and manifest, and invokes the separate existing HTTP publisher only after a complete release is staged. SSH host authentication and access control establish trust for manual distribution. The on-demand update client uses the public distribution layout (default http://software.lan/selio). `update.rs` validates numeric versions and exact platform/feature package names, then downloads and checks SHA-256 and embedded RELEASE.txt metadata. Network operations run in a cancellable worker; the GUI separately confirms installation. No new Rust dependency is used: curl on both systems, GNU tar and sha256sum on Linux, PowerShell 5.1 and .NET archive/hash APIs on Windows. The client extracts only expected file members, never runs downloaded installer scripts and refuses to replace an executable outside the existing user installation. After the final confirmation installation runs in a non-cancellable worker. The new GUI starts with an internal result argument and only displays green success when its compiled version matches the expected release; no network check is required to show the result. Linux atomically replaces the installed executable. Windows runs a local helper after the picker exits, checks for other installed processes, stops and restarts the installed hotkey launcher, replaces both binaries and attempts rollback if a replacement fails. HTTP checksums are not independent release authentication; release signing and GitHub-specific source support remain deferred.
 
-The Linux renderer draws a single physical-pixel gray border as the final drawing operation in the shared view, including modal dialogs and help. i3 can remove its separate external decoration for the selio WM_CLASS only; Selio never edits the window-manager configuration. Windows retains native decoration.
+The Linux renderer draws a single physical-pixel gray border as the final drawing operation in the shared view, including modal dialogs and help. i3 can remove its separate external decoration for the selio WM_CLASS only; The installer edits only eligible Mod+A/D bindings in an active i3 configuration; the renderer never changes WM settings. Windows retains native decoration.
 
 ## Cross-application library boundary
 
@@ -164,3 +164,14 @@ foreground activation API. A cancellable discovery worker and the existing
 application action worker serve a separate Page::Windows. Tab/header
 switching preserves the query. Native Wayland enumeration/activation is
 deferred; the provider returns an unavailable capability.
+
+
+The Windows Applications adapter supplements classic shortcuts through a
+fixed hidden Windows PowerShell Get-StartApps query in the discovery worker.
+It accepts only validated package identities and activates the corresponding
+shell namespace target; query input is never executable. Running apps
+retains Page::Windows internally and selio windows as the CLI name.
+The i3 helper reads the active root and included config paths from IPC,
+writes only eligible user-owned config files with backups, checks the real
+root with i3 -C before reload, and preserves restoration state. It is
+optional and never runs a global keyboard listener on Linux.

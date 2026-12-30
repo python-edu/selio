@@ -202,12 +202,25 @@ impl Picker {
         let scope = self.file_root.as_ref().map(|p| format!("Scope: {}", p.display())).unwrap_or_default();
         #[cfg(feature = "password-edit")]
         let manage_heading = self.management.heading();
-        let heading = if self.page == Page::Files {&scope} else if self.page == Page::Passwords {"Passwords"} else if self.page == Page::Applications {"Applications"} else if self.page == Page::Windows {"Windows"} else {match self.page {Page::Drives => "Files / Locations",#[cfg(feature = "password-edit")] Page::Manage => &manage_heading,Page::Settings(Root) =>"Set",Page::Settings(Editor) =>"Set / Editor",Page::Settings(ManualEditor) =>"Set / Editor / Manual",Page::Settings(HiddenFiles) =>"Set / Hidden files",Page::Settings(HiddenDirectories) =>"Set / Hidden directories",Page::Settings(Exclusions) =>"Set / Excluded directories",Page::Settings(AddExclusion) =>"Set / Exclusions / Add",Page::Settings(RemoveExclusion) =>"Set / Exclusions / Remove",Page::Settings(UseExclusions) =>"Set / Use exclusions",Page::Settings(CurrentExclusions) =>"Set / Current exclusions",Page::Settings(PasswordManager) =>"Set / Password manager",Page::Settings(RestoreDefaults) =>"Set / Restore all defaults",_=>"Selio"}};
+        let heading = if self.page == Page::Files {&scope} else if self.page == Page::Passwords {"Passwords"} else if self.page == Page::Applications {"Applications"} else if self.page == Page::Windows {"Running apps"} else {match self.page {Page::Drives => "Files / Locations",#[cfg(feature = "password-edit")] Page::Manage => &manage_heading,Page::Settings(Root) =>"Set",Page::Settings(Editor) =>"Set / Editor",Page::Settings(ManualEditor) =>"Set / Editor / Manual",Page::Settings(HiddenFiles) =>"Set / Hidden files",Page::Settings(HiddenDirectories) =>"Set / Hidden directories",Page::Settings(Exclusions) =>"Set / Excluded directories",Page::Settings(AddExclusion) =>"Set / Exclusions / Add",Page::Settings(RemoveExclusion) =>"Set / Exclusions / Remove",Page::Settings(UseExclusions) =>"Set / Use exclusions",Page::Settings(CurrentExclusions) =>"Set / Current exclusions",Page::Settings(PasswordManager) =>"Set / Password manager",Page::Settings(RestoreDefaults) =>"Set / Restore all defaults",_=>"Selio"}};
         let split = if self.page == Page::Files { heading.find(": ").map(|i| i+2) } else { heading.rfind(" / ").map(|i| i+3) };
         if matches!(self.page, Page::Applications | Page::Windows) {
             let (left, second) = super::app_tab_positions(font);
-            header_text(&mut buf,w,h,font,left,"Applications  /  ",if self.page == Page::Applications {0xc5ad78} else {0xa0a4aa});
-            header_text(&mut buf,w,h,font,second,"Windows",if self.page == Page::Windows {0xc5ad78} else {0xa0a4aa});
+            let first_width = text_width_at(font,"Applications",19.0);
+            let second_width = text_width_at(font,"Running apps",19.0);
+            let active = 0xffaa50;
+            let inactive = 0xa0a4aa;
+            header_text(&mut buf,w,h,font,left,"Applications",if self.page == Page::Applications {active} else {inactive});
+            header_text(&mut buf,w,h,font,second,"Running apps",if self.page == Page::Windows {active} else {inactive});
+            // A separated, underlined active tab is distinguishable without colour alone.
+            let divider = (left + first_width + px(18)).min(w);
+            if divider < w {
+                for y in px(13)..px(34).min(h) { buf[y*w+divider] = 0x55595f; }
+            }
+            let (start, width) = if self.page == Page::Applications { (left, first_width) } else { (second, second_width) };
+            for y in px(39)..px(41).min(h) {
+                buf[y*w+start.min(w)..y*w+(start+width).min(w)].fill(active);
+            }
         } else if let Some(i) = split {
             header_text(&mut buf,w,h,font,px(20),&heading[..i],0xa0a4aa);
             header_text(&mut buf,w,h,font,px(20)+text_width_at(font,&heading[..i],19.0),&heading[i..],0xc5ad78);

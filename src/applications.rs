@@ -8,15 +8,19 @@ pub struct Application {
     pub label: String,
     path: PathBuf,
     id: String,
+    #[cfg(windows)]
+    packaged: bool,
 }
 
 impl Application {
     fn new(name: String, path: PathBuf, id: String) -> Self {
-        Self { label: name.clone(), name, path, id }
+        Self { label: name.clone(), name, path, id, #[cfg(windows)] packaged: false }
     }
 
     /// The caller can wait in a worker; no command is constructed from user input.
     pub fn launch(&self) -> io::Result<()> {
+        #[cfg(windows)]
+        if self.packaged { return platform::launch(&self.path); }
         if !self.path.is_file() { return Err(io::Error::other("Application entry no longer exists")); }
         platform::launch(&self.path)
     }
@@ -235,7 +239,7 @@ mod platform {
 #[cfg(windows)]
 mod platform {
     use super::*;
-    use std::{env, ffi::c_void, os::windows::ffi::OsStrExt};
+    use std::{env, ffi::c_void, os::windows::{ffi::OsStrExt, process::CommandExt}, process::{Command, Stdio}};
 
     fn discover_in(roots: &[PathBuf], cancelled: &impl Fn() -> bool) -> Vec<Application> {
         let mut apps = Vec::new();
@@ -258,7 +262,51 @@ mod platform {
     pub(super) fn discover(cancelled: &impl Fn() -> bool) -> io::Result<Vec<Application>> {
         let roots: Vec<_> = ["APPDATA", "PROGRAMDATA"].into_iter().filter_map(env::var_os)
             .map(|p| PathBuf::from(p).join("Microsoft/Windows/Start Menu/Programs")).collect();
-        Ok(discover_in(&roots, cancelled))
+        let mut apps = discover_in(&roots, cancelled);
+        if !cancelled() {
+            apps.extend(packaged_apps(cancelled));
+        }
+        Ok(apps)
+    }
+
+    // Get-StartApps includes packaged applications without a .lnk file. Only
+    // accept package-family!application identities, never arbitrary commands.
+    fn parse_packaged(text: &str) -> Vec<Application> {
+        let mut seen = HashSet::new();
+        text.lines().filter_map(|line| {
+            let (id, name) = line.split_once('\t')?;
+            let (family, app) = id.split_once('!')?;
+            if !family.contains('_') || family.is_empty() || app.is_empty()
+                || !id.bytes().all(|b| b.is_ascii_alphanumeric() || b"_.-!".contains(&b))
+                || app.contains('!') || !seen.insert(id.to_ascii_lowercase()) { return None; }
+            let name = name.trim();
+            if name.is_empty() || name.chars().any(char::is_control) { return None; }
+            let mut item = Application::new(name.to_owned(), PathBuf::from(format!(r"shell:AppsFolder\{id}")), id.to_owned());
+            item.packaged = true;
+            Some(item)
+        }).collect()
+    }
+
+    fn packaged_apps(cancelled: &impl Fn() -> bool) -> Vec<Application> {
+        let Some(root) = env::var_os("SystemRoot").map(PathBuf::from).filter(|p| p.is_absolute()) else { return vec![]; };
+        let exe = root.join(r"System32\WindowsPowerShell\v1.0\powershell.exe");
+        // A fixed script, no query or output ever evaluated as PowerShell.
+        let script = r#"$ErrorActionPreference = 'Stop'; [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); Get-StartApps | ForEach-Object { if ($_.AppID -like '*!*') { [Console]::WriteLine(('{0}' + [char]9 + '{1}') -f $_.AppID, $_.Name) } }"#;
+        let Ok(output) = Command::new(exe).args(["-NoProfile", "-NonInteractive", "-Command", script])
+            .creation_flags(0x08000000).stdin(Stdio::null()).stderr(Stdio::null()).output() else { return vec![]; };
+        if cancelled() || !output.status.success() { return vec![]; }
+        let Ok(text) = String::from_utf8(output.stdout) else { return vec![]; };
+        parse_packaged(&text)
+    }
+
+    #[cfg(test)]
+    #[test]
+    fn packaged_identity_is_not_a_command() {
+        let apps = parse_packaged("Microsoft.WindowsTerminal_8wekyb3d8bbwe!App\tTerminal\nMicrosoft.WindowsTerminal_8wekyb3d8bbwe!App\tDuplicate\ncmd.exe\tCommand\nA_B!App;bad\tBad\n");
+        assert_eq!(apps.len(), 1);
+        assert!(apps[0].packaged);
+        assert_eq!(apps[0].name, "Terminal");
+        assert_eq!(apps[0].path, PathBuf::from(r"shell:AppsFolder\Microsoft.WindowsTerminal_8wekyb3d8bbwe!App"));
     }
 
     #[cfg(test)]

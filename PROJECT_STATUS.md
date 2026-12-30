@@ -169,3 +169,14 @@ Do not replace working Rofi bindings until the newly added window mode
 has passed native tests. Add a separate Page, Tab/header switching, X11
 EWMH and Win32 providers. Native Wayland support and installer migration
 are subsequent work.
+
+
+## Application catalogue and launcher integration
+
+Native Windows tests/install succeeded; the user confirmed the two modes
+work, but Terminal was missing from the classic shortcut-only list.
+Supplement packaged catalogue identities, highlight the active tab and
+rename the visible window picker Running apps. Add Alt+A/D to the Windows
+listener and Mod+A/D installation for active i3 configurations, including
+the user's included Rofi file. Native verification of this follow-up is
+pending. Keep the LAN updater unchanged.
