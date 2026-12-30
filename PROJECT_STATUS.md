@@ -91,3 +91,13 @@ Final adapter verified on Legion: 51 default and 69 password-edit tests passed, 
 - Matching and filesystem behavior unchanged.
 - Existing binary release workflow remains unchanged.
 - Legion: 51 default and 69 password-edit tests passed; release build and installer tests OK.
+
+## Smart search activation (pending native verification)
+
+Files and ordinary Passwords (GUI/CLI) use the shared search crate from the
+same pinned v0.1.2 revision. Smart is the default, with optional [search] TOML
+configuration for other modes. Control lists and password management creation
+keep their prior matcher. Files use shared ranking during discovery, then a
+prepared corpus; generation cancellation and matching highlights are integrated.
+Added mode, configuration and incremental-search regressions. Native tests,
+build and performance comparison remain pending; no binary release changes.

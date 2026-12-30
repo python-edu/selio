@@ -48,6 +48,38 @@ Copies/cuts from password management values and generator inputs use the secret 
 
 Choose Set → Editor → Enter manually. Ctrl+V pastes a single-line command or a copied executable path (including Windows backslashes and spaces). Tab fills a matching path; for multiple matches, Tab and Shift+Tab cycle through them, even with no typed filename after a directory separator. Press Enter on a directory to open its completion list, or type the next separator and use Tab. A unique directory already includes its trailing separator, so Tab can immediately continue inside it. Complete the executable path before adding arguments. Use double quotes around paths followed by arguments. Enter saves an executable command; Escape cancels.
 
+### Search modes
+
+Files and Passwords (including `selio pass search QUERY`) use Rust Common Smart
+search by default. It handles literal, multiple-term, fuzzy and typo-tolerant
+queries, with matching highlights and context-specific ranking. File discovery,
+password providers and security boundaries are unchanged.
+
+To choose a different mode, add or edit this section at the end of `config.toml`
+(keep other Selio root settings above it):
+
+```toml
+[search]
+mode = "smart"
+# case = "adaptive"
+# limit = 1000
+```
+
+Other modes: `exact`, `prefix`, `substring`, `terms`, `fuzzy`, `regex`, `typo`.
+The optional `case` values are `adaptive`, `insensitive`, `sensitive`, `smart`.
+The shared settings also support `quality`, `sort`, `threads`, `strategy`,
+`ignore_diacritics`, `typo_max_edits`, `path_depth_weight` and `profile`; see
+Rust Common CONFIGURATION.md for their values. Omitting `[search]` or its mode
+uses Smart. By default Files uses the Files profile (1000 visible results),
+Passwords uses Selector (10,000 visible results); the footer reports the full
+match count. The CLI writes all matching identifiers. Empty queries browse all
+candidates in every mode. Re-enter Files or Passwords to reload settings.
+An invalid setting or query is reported without using stale results.
+
+Menu, settings, location selection and Manage passwords keep their existing
+literal filters and ordering, so fuzzy matches cannot change field creation
+or confirmation behavior.
+
 ### File search
 
 Files starts in the working directory on both platforms. Click the drive icon in the top-right corner of Files (or press Ctrl+D) from any directory to list assigned drive letters (Windows), including mapped network drives, or root, home and mounted storage (Linux). Select a location with Enter or a click; the original file search query is applied to the new scope. Typing in the location list only filters locations. Escape restores the previous scope and query. Alt+Up navigates to the parent directory as before. Returning to Files within the same session restores the previous scope.

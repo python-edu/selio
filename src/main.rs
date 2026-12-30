@@ -60,11 +60,20 @@ fn run() -> io::Result<()> {
             for entry in selio::pass::Manager::selected()?.entries()? { println!("{entry}"); }
         }
         [mode, action, query] if mode == "pass" && action == "search" => {
-            let compiled = selio::PathQuery::new(query, false);
-            let mut matches: Vec<_> = selio::pass::Manager::selected()?.entries()?
-                .into_iter().filter_map(|entry| compiled.rank(&entry).map(|rank| (rank, entry))).collect();
-            matches.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| selio::natural_cmp(&a.1, &b.1)));
-            for (_, entry) in matches { println!("{entry}"); }
+            let settings = selio::config::search_settings(selio::search::Profile::Selector)?;
+            let compiled = selio::search::compile(query, settings).map_err(|_| io::Error::other("Invalid search query"))?;
+            let corpus = selio::search::CandidateCorpus::new(selio::pass::Manager::selected()?.entries()?);
+            let cancel = std::sync::atomic::AtomicBool::new(false);
+            let (mut result, _) = corpus.search(&compiled, &cancel).map_err(|_| io::Error::other("Search cancelled"))?;
+            // CLI emits all matches, not only the configured GUI result limit.
+            loop {
+                let Some(last) = result.hits.last().map(|h| h.index) else { break; };
+                for hit in &result.hits { println!("{}", hit.value); }
+                if result.hits.len() >= result.total_matches || result.hits.len() < settings.limit { break; }
+                let Some((next, _)) = corpus.search_page_after(&compiled, &cancel, last)
+                    .map_err(|_| io::Error::other("Search cancelled"))? else { return Err(io::Error::other("Invalid search page")); };
+                result = next;
+            }
         }
         [mode, action, entry] if mode == "pass" && action == "copy" => {
             selio::pass::Manager::selected()?.copy(entry)?;

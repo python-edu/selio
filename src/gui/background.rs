@@ -65,11 +65,11 @@ impl Picker {
         }
         if let Some(search) = &self.search {
             if let Some(snapshot) = search.take().filter(|s| s.generation == self.generation) {
-                let selected = self.cached.get(self.selected).cloned();
+                let selected = self.file_rows.get(self.selected).map(|(path, _)| path.clone());
                 (self.cached, self.file_rows) = snapshot.rows.into_iter()
                     .map(|(label, path, kind)| (label, (path, kind))).unzip();
                 self.count = snapshot.count; self.search_busy = snapshot.busy; if !snapshot.error.is_empty() && self.error != snapshot.error { crate::diagnostic::record("File search failed", None); } self.error = snapshot.error;
-                if let Some(index) = selected.and_then(|label| self.cached.iter().position(|s| *s == label)) { self.selected = index; }
+                if let Some(index) = selected.and_then(|path| self.file_rows.iter().position(|(p, _)| *p == path)) { self.selected = index; }
                 self.adjust();
                 if let Some(w) = &self.window { w.request_redraw(); }
             }

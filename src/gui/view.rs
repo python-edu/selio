@@ -9,6 +9,7 @@ fn footer_text(page: Page, count: usize, cached: usize, busy: bool, exclusions: 
         Page::Files if count > cached => format!("{count} results (showing {cached}) | Enter | Esc"),
         Page::Files => format!("{count} results | Enter | Esc"),
         Page::Passwords if busy => "Loading passwords... | Esc".into(),
+        Page::Passwords if count > cached => format!("{count} results (showing {cached}) | Enter | Esc"),
         Page::Passwords => format!("{count} results | Enter | Esc"),
         #[cfg(feature = "password-edit")]
         Page::Manage if busy => "Loading passwords... | Esc".into(),
@@ -33,7 +34,7 @@ impl Picker {
         let px = |n: usize| (n as f64 * scale).round() as usize;
         let (Some(w), Some(h)) = (NonZeroU32::new(size.width), NonZeroU32::new(size.height)) else { return Ok(()); };
         let rows: Vec<String> = self.cached.iter().skip(self.offset).take(self.visible()).cloned().collect();
-        let count = if self.page == Page::Files { self.count } else { self.cached.len() };
+        let count = if matches!(self.page, Page::Files | Page::Passwords) { self.count } else { self.cached.len() };
         let values: std::collections::HashMap<String, String> = if self.page == Page::Settings(Root) {
             let yes_no = |v: io::Result<bool>| v.map(|v| if v { "Yes" } else { "No" }.to_owned()).unwrap_or_else(|_| "Error".into());
             std::collections::HashMap::from([
@@ -181,7 +182,9 @@ impl Picker {
             #[cfg(not(feature = "password-edit"))]
             let missing = false;
             let settings_entry = self.page == Page::Menu && row == "Set";
-            let ranges = if destructive || missing || settings_entry { Vec::new() } else { selio::match_ranges(&self.query,row,false) };
+            let ranges = if destructive || missing || settings_entry { Vec::new() } else if matches!(self.page, Page::Files | Page::Passwords) {
+                self.compiled_search.as_ref().and_then(|q| q.match_ranges(row)).unwrap_or_default()
+            } else { selio::match_ranges(&self.query,row,false) };
             let prefix = if self.page == Page::Files || self.page == Page::Passwords { row.rfind(['/', '\\']).map_or(0, |i| i+1) } else { 0 };
             if self.page == Page::Files {
                 use selio::files::EntryKind::*;

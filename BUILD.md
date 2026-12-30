@@ -111,3 +111,18 @@ Documentation: http://docs.lan/rust-common.html
 
 Never force-push or rewrite published tags.
 The existing binary release workflow remains unchanged.
+
+### Smart search verification
+
+Run both locked Cargo test suites. With disposable files named config.toml,
+config2.toml, other.py and a nested directory, verify default Smart finds
+config.toml for `cfg`, matches are highlighted, and changing or erasing an
+active query restores the full applicable corpus. Test regex `\.py$` and an
+invalid pattern, then return to Smart. Change `[search].mode` in config.toml,
+re-enter the mode, and verify exact/terms/fuzzy/regex behavior, result limits
+and counts. Check query preservation across locations, cancellation during a
+large scan, selection by native path, and opening/copying matching entries.
+Check Passwords and CLI with dummy identifiers, both feature variants, and
+verify Set changes to root keys preserve an explicit [search] table.
+Measure responsiveness and memory on large Linux and Windows trees before
+claiming performance parity.

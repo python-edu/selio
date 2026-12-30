@@ -35,7 +35,13 @@ fn exclusion_template(text: &str) -> io::Result<String> {
     if !doc.contains_key("update_source") && !result.lines().any(|l| l.trim_start().starts_with("# update_source =")) {
         result.push_str("\n# Update distribution base URL (manual check only).\n# update_source = \"http://software.lan/selio\"\n");
     }
+    if !doc.contains_key("search") && !result.lines().any(|l| l.trim() == "# [search]") {
+        result.push_str("\n# Files and Passwords search (restart the mode after editing).\n# [search]\n# mode = \"smart\" # smart, exact, prefix, substring, terms, fuzzy, regex, typo\n# case = \"adaptive\" # adaptive, insensitive, sensitive, smart\n");
+    }
     Ok(result)
+}
+pub fn search_settings(profile: crate::search::Profile) -> io::Result<crate::search::Settings> {
+    crate::search::settings(&read()?, profile)
 }
 fn valid_name(name: &str) -> bool {
     !name.is_empty() && name != "." && name != ".." && !name.contains(['/', '\\']) && !name.chars().any(char::is_control)
@@ -53,6 +59,18 @@ pub fn use_exclusions() -> io::Result<bool> { read_use_exclusions(&read()?) }
 fn update_exclusion_setting(text: &str, key: &str, slot: &str, entry: &str) -> io::Result<String> {
     let text = exclusion_template(text)?;
     let mut doc = parse(&text)?;
+    if doc.iter().any(|(_, item)| item.is_table() || item.is_array_of_tables()) {
+        // A commented slot after [search] is not a root-level assignment.
+        if entry == slot {
+            doc.remove(key);
+            let remaining = doc.to_string();
+            return Ok(if remaining.lines().any(|line| line.trim() == slot) { remaining }
+                else { format!("{slot}\n{remaining}") });
+        }
+        let assignment = parse(entry)?;
+        doc[key] = assignment.get(key).cloned().ok_or_else(|| io::Error::other("Invalid setting"))?;
+        return Ok(doc.to_string());
+    }
     let marker = "__selio_setting_slot__";
     if doc.contains_key(key) { doc[key] = toml_edit::value(marker); }
     let active = format!("{key} = \"{marker}\"");
@@ -229,6 +247,13 @@ fn write_config(updated: &str) -> io::Result<()> {
 // Keep the documented slot in place, including when migrating older files.
 fn update_editor(text: &str, args: &[String]) -> io::Result<String> {
     let mut doc = parse(text)?;
+    if doc.iter().any(|(_, item)| item.is_table() || item.is_array_of_tables()) {
+        if args.is_empty() { doc.remove("editor"); return Ok(doc.to_string()); }
+        let mut array = toml_edit::Array::new();
+        for arg in args { array.push(arg.as_str()); }
+        doc["editor"] = toml_edit::value(array);
+        return Ok(doc.to_string());
+    }
     let has_slot = text.lines().any(|line| line.trim() == "# editor = []");
     let remaining = if has_slot {
         doc.remove("editor");
@@ -287,6 +312,17 @@ mod tests {
         assert!(read_use_exclusions(&enabled).unwrap());
         assert_eq!(read_exclusions(&enabled).unwrap(), vec!["site-packages".to_owned()]);
         assert!(read_use_exclusions(&exclusion_template(TEMPLATE).unwrap()).unwrap());
+    }
+    #[test]
+    fn search_table_preserves_root_settings() {
+        let text = "[search]\nmode = 'fuzzy'\n# hidden_files = false\n# editor = []\n";
+        let text = update_exclusion_setting(text, "hidden_files", "# hidden_files = false", "hidden_files = true").unwrap();
+        assert_eq!(parse(&text).unwrap().get("hidden_files").unwrap().as_bool(), Some(true));
+        let text = update_use_exclusions(&text, false).unwrap();
+        assert!(!read_use_exclusions(&text).unwrap());
+        let text = update_editor(&text, &["ed".into()]).unwrap();
+        assert_eq!(parse(&text).unwrap().get("editor").unwrap().as_array().unwrap().len(), 1);
+        assert_eq!(crate::search::settings(&text, crate::search::Profile::Files).unwrap().mode, crate::search::Mode::Fuzzy);
     }
     #[test]
     fn editor_slot_and_reset() {

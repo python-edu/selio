@@ -11,6 +11,7 @@ password-edit = ["dep:getrandom"]
 [dependencies]
 # Independently maintained matching, preserving Selio's legacy search policy.
 rust-common-matching = { git = "https://github.com/python-edu/rust-common.git", tag = "v0.1.2" }
+rust-common-search = { git = "https://github.com/python-edu/rust-common.git", tag = "v0.1.2" }
 rust-common-filesystem = { git = "https://github.com/python-edu/rust-common.git", tag = "v0.1.2", default-features = false }
 getrandom = { version = "0.4", optional = true }
 winit = "0.30"

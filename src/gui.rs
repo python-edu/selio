@@ -79,6 +79,8 @@ struct Picker {
     focused: bool,
     help: bool,
     search: Option<selio::file_search::Search>,
+    search_settings: Option<selio::search::Settings>,
+    compiled_search: Option<selio::search::Query>,
     generation: u64,
     search_busy: bool,
     count: usize,
@@ -148,12 +150,16 @@ impl Picker {
         self.editor_completion = None;
         self.query.clear(); self.selected = 0; self.offset = 0;
         self.entries.clear(); self.error.clear();
+        self.search_settings = None; self.compiled_search = None;
     }
 
     fn load(&mut self) { self.load_passwords(Page::Passwords); }
     fn load_passwords(&mut self, page: Page) {
         self.reset_page(page);
         self.manager = None;
+        if page == Page::Passwords {
+            self.search_settings = selio::config::search_settings(selio::search::Profile::Selector).ok();
+        }
         let (sender, receiver) = std::sync::mpsc::channel();
         let cancelled = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let token = cancelled.clone();
@@ -168,15 +174,41 @@ impl Picker {
         self.reset_page(Page::Files);
         self.file_root = Some(root.clone());
         self.cached.clear(); self.file_rows.clear(); self.count = 0; self.search_busy = true; self.generation = 0;
-        self.search = Some(selio::file_search::Search::start(root));
+        self.search = None;
+        self.search_settings = selio::config::search_settings(selio::search::Profile::Files).ok();
+        if let Some(settings) = self.search_settings {
+            self.search = Some(selio::file_search::Search::start(root, settings));
+        }
+        self.refresh();
     }
     fn parent_scope(&mut self) {
         if let Some(parent) = self.file_root.as_ref().and_then(|p| p.parent()).map(|p| p.to_path_buf()) { self.load_files(parent); }
     }
     fn refresh(&mut self) {
-        if let Some(search) = &self.search {
-            self.generation = search.query(&self.query);
-            self.cached.clear(); self.file_rows.clear(); self.count = 0; self.search_busy = true;
+        if matches!(self.page, Page::Files | Page::Passwords) {
+            self.cached.clear(); self.file_rows.clear(); self.count = 0;
+            self.compiled_search = None;
+            let Some(settings) = self.search_settings else {
+                self.error = "Invalid [search] configuration".into();
+                self.search_busy = false;
+                return;
+            };
+            self.compiled_search = selio::search::compile(&self.query, settings).ok();
+            if let Some(search) = &self.search {
+                self.generation = search.query(&self.query);
+                self.search_busy = true;
+            }
+            let Some(compiled) = &self.compiled_search else {
+                self.error = "Invalid search query".into();
+                return;
+            };
+            if self.page == Page::Passwords {
+                // Password search consumes only already listed identifiers.
+                let result = compiled.search(self.entries.iter().map(String::as_str), &std::sync::atomic::AtomicBool::new(false))
+                    .expect("uncancelled identifier search");
+                self.count = result.total_matches;
+                self.cached = result.hits.into_iter().map(|h| self.entries[h.index].clone()).collect();
+            }
         } else {
             let compiled = selio::PathQuery::new(&self.query, false);
             let mut rows: Vec<_> = self.entries.iter().filter_map(|s| compiled.rank(s).map(|r| (r,s))).collect();
@@ -583,7 +615,7 @@ fn open_impl(passwords:bool, files:Option<PathBuf>, update_result: Option<(&str,
         crate::diagnostic::record("Invalid GUI scale configuration", Some(e.kind()));
         selio::config::default_gui_scale()
     });
-    let mut picker=Picker{updater:None,gui_scale,#[cfg(feature = "password-edit")] management:Default::default(),#[cfg(feature = "password-edit")] field:None,#[cfg(feature = "password-edit")] deletion:None,window:None,surface:None,font,fatal_error:None,manager:None,password_list:None,default_editor:"System default".into(),copy_result:None,entries:menu_entries(),query:TextEdit::default(),selected:0,offset:0,mouse:(0.0,0.0),error:String::new(),page:Page::Menu,editors:Default::default(),editor_completion:None,file_root:None,saved_files:None,modifiers:ModifiersState::empty(),focused:false,help:false,search:None,generation:0,search_busy:false,count:0,cached:Vec::new(),file_rows:Vec::new()};
+    let mut picker=Picker{updater:None,gui_scale,#[cfg(feature = "password-edit")] management:Default::default(),#[cfg(feature = "password-edit")] field:None,#[cfg(feature = "password-edit")] deletion:None,window:None,surface:None,font,fatal_error:None,manager:None,password_list:None,default_editor:"System default".into(),copy_result:None,entries:menu_entries(),query:TextEdit::default(),selected:0,offset:0,mouse:(0.0,0.0),error:String::new(),page:Page::Menu,editors:Default::default(),editor_completion:None,file_root:None,saved_files:None,modifiers:ModifiersState::empty(),focused:false,help:false,search:None,search_settings:None,compiled_search:None,generation:0,search_busy:false,count:0,cached:Vec::new(),file_rows:Vec::new()};
     picker.refresh();
     if passwords {picker.load();}
     if let Some(root) = files {picker.load_files(root);}

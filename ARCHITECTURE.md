@@ -80,7 +80,7 @@ Selio and Edutor remain separate Rust applications and Git repositories. The sep
 The published Rust Common workspace separates independently usable crates: matching (no I/O), search (uses matching, owns the adaptive planner and optional TOML parsing), filesystem and words (independent candidate providers), plus catalog (optional command and extension metadata). The host supplies the query context, data and settings. The planner selects execution from measured corpus characteristics and provider capabilities; smart ranking is a separate policy. Preserve stable result identities and revision/cancellation boundaries. Provider indices, OS access, editor transactions and secret handling stay outside matching and search. Only pin validated library revisions after compatibility and quality tests.
 
 
-### Compatibility migration (Rust Common v0.1.1)
+### Historical compatibility migration (Rust Common v0.1.1)
 
 - Pin matching and filesystem at a single verified Git tag `v0.1.1`; matching remains crate version 0.1.0, filesystem 0.1.1.
 - `src/lib.rs` re-exports path_terms ranking, ranges and natural sorting. The
@@ -99,6 +99,23 @@ The published Rust Common workspace separates independently usable crates: match
 - Mandatory credential-directory and reparse-point exclusions are retained
   by the shared scanner. The password manager is a separate provider;
   no general file scan enters credential stores.
-- New Smart ranking and new application features are separate future work.
-  Use the shared search APIs when introducing those features.
+- Smart ranking was deliberately excluded from this migration; see the
+  subsequent Smart search integration below.
 - API and tutorial: http://docs.lan/rust-common.html.
+
+### Smart search integration
+
+The `rust-common-search` crate is pinned to v0.1.2 alongside matching and
+filesystem. Files uses the Files preset and Passwords the Selector preset;
+`src/search.rs` applies the shared optional TOML settings and handles empty
+queries consistently. GUI data-row highlights use the compiled shared query.
+Other control lists still use the legacy literal matcher. The CLI uses the
+shared corpus and pages through all matches.
+
+Files retain relative display labels paired by discovery index with native
+paths and entry kinds. During asynchronous discovery the worker folds each
+new batch into the previous top-k by re-ranking through the common API,
+retaining all labels for new queries. After discovery it prepares one
+CandidateCorpus for subsequent queries, using its cancellation and preview
+API. Obsolete generations are cancelled and never published. The scan is
+cancelled separately on scope close. No shared scoring rules are duplicated.

@@ -171,6 +171,7 @@ impl Picker {
             _ => {
                 self.entries.clear();
                 self.cached.clear();
+                self.count = 0;
                 self.manager = None;
                 crate::diagnostic::record("Password deletion refresh failed", None);
                 self.error = "Cannot refresh passwords. Reopen Passwords".into();

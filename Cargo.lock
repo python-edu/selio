@@ -1298,6 +1298,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "rust-common-search"
+version = "0.1.0"
+source = "git+https://github.com/python-edu/rust-common.git?tag=v0.1.2#ddea67d6150960c691a2a2f077d905738775d866"
+dependencies = [
+ "rust-common-matching",
+ "toml_edit 0.22.27",
+]
+
+[[package]]
 name = "rustc_version"
 version = "0.4.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1373,6 +1382,7 @@ dependencies = [
  "libc",
  "rust-common-filesystem",
  "rust-common-matching",
+ "rust-common-search",
  "shlex 1.3.0",
  "softbuffer",
  "tempfile",

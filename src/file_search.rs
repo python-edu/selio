@@ -1,100 +1,157 @@
-//! Background discovery and cancellable ranking. GUI reads only bounded snapshots.
-use std::{cmp::Ordering, collections::BinaryHeap, path::PathBuf, sync::{Arc, Mutex, Condvar, mpsc}, thread, time::{Duration, Instant}};
-use crate::files::EntryKind;
-const LIMIT: usize = 1000;
+//! Background discovery and shared search. GUI reads only bounded snapshots.
+use std::{path::PathBuf, sync::{Arc, Mutex, Condvar, mpsc, atomic::{AtomicBool, Ordering}}, thread, time::{Duration, Instant}};
+use crate::{files::EntryKind, search::{CandidateCorpus, Query, Settings}};
+
+const BATCH: usize = 4096;
 #[derive(Clone, Default)]
 pub struct Snapshot { pub generation: u64, pub rows: Vec<(String, PathBuf, EntryKind)>, pub count: usize, pub busy: bool, pub error: String }
 #[derive(Default)]
-struct Shared { query: String, generation: u64, snapshot: Option<Snapshot>, closed: bool }
+struct Shared {
+    query: String, generation: u64, snapshot: Option<Snapshot>, closed: bool,
+    cancel: Arc<AtomicBool>,
+}
 type State = Arc<(Mutex<Shared>, Condvar)>;
-pub struct Search(State);
+pub struct Search { state: State, scan_cancel: Arc<AtomicBool> }
 impl Search {
-    pub fn start(root: PathBuf) -> Self {
-        let shared = Arc::new((Mutex::new(Shared::default()), Condvar::new()));
-        let state = shared.clone();
-        thread::spawn(move || run(root, state));
-        Self(shared)
+    pub fn start(root: PathBuf, settings: Settings) -> Self {
+        let state = Arc::new((Mutex::new(Shared::default()), Condvar::new()));
+        let scan_cancel = Arc::new(AtomicBool::new(false));
+        let shared = state.clone();
+        let token = scan_cancel.clone();
+        thread::spawn(move || run(root, settings, shared, token));
+        Self { state, scan_cancel }
     }
     pub fn query(&self, query: &str) -> u64 {
-        let mut s = self.0.0.lock().unwrap();
-        s.query = query.to_owned(); s.generation += 1; s.snapshot = None; self.0.1.notify_one(); s.generation
+        let mut s = self.state.0.lock().unwrap();
+        s.cancel.store(true, Ordering::Relaxed);
+        s.cancel = Arc::new(AtomicBool::new(false));
+        s.query = query.to_owned(); s.generation += 1; s.snapshot = None;
+        self.state.1.notify_one(); s.generation
     }
-    pub fn take(&self) -> Option<Snapshot> { self.0.0.lock().unwrap().snapshot.take() }
+    pub fn take(&self) -> Option<Snapshot> { self.state.0.lock().unwrap().snapshot.take() }
 }
-impl Drop for Search { fn drop(&mut self) { self.0.0.lock().unwrap().closed = true; self.0.1.notify_one(); } }
-#[derive(Eq, PartialEq)]
-struct Hit { rank: u8, depth: usize, label: String, path: PathBuf, kind: EntryKind }
-impl Ord for Hit {
-    fn cmp(&self, other: &Self) -> Ordering { self.rank.cmp(&other.rank).then(self.depth.cmp(&other.depth)).then_with(|| crate::natural_cmp(&self.label, &other.label)).then_with(|| self.path.cmp(&other.path)) }
+impl Drop for Search {
+    fn drop(&mut self) {
+        self.scan_cancel.store(true, Ordering::Relaxed);
+        let mut s = self.state.0.lock().unwrap();
+        s.closed = true; s.cancel.store(true, Ordering::Relaxed);
+        self.state.1.notify_one();
+    }
 }
-impl PartialOrd for Hit { fn partial_cmp(&self, other: &Self) -> Option<Ordering> { Some(self.cmp(other)) } }
-// Every old term must still be required by a new term. Compare folded terms
-// rather than raw prefixes (Unicode lowercase can change with context).
-fn narrows(old: &str, new: &str) -> bool {
-    let new: Vec<_> = new.split_whitespace().map(str::to_lowercase).collect();
-    old.split_whitespace().all(|term| {
-        let term = term.to_lowercase();
-        new.iter().any(|next| next.contains(&term))
-    })
+
+fn publish(state: &State, generation: u64, labels: &[String], entries: &[(PathBuf, EntryKind)],
+    top: &[usize], count: usize, busy: bool, error: &str) {
+    let rows = top.iter().map(|&i| (labels[i].clone(), entries[i].0.clone(), entries[i].1)).collect();
+    let mut s = state.0.lock().unwrap();
+    if !s.closed && s.generation == generation {
+        s.snapshot = Some(Snapshot { generation, rows, count, busy, error: error.to_owned() });
+    }
 }
-fn run(root: PathBuf, state: State) {
+
+// Merge a new batch with the previous top-k by letting the shared library
+// rank both together. Keep discovery indices in order for deterministic ties
+// and Sort::Input; do not duplicate or interpret the library's scoring.
+// Discarded hits cannot enter the top-k of the same query later. All labels
+// remain available to a changed query, where even Smart's broadened hits count.
+fn merge(query: &Query, labels: &[String], top: &[usize], new: std::ops::Range<usize>,
+    cancel: &AtomicBool) -> Result<(Vec<usize>, usize), rust_common_search::Cancelled> {
+    let mut indices = top.to_vec();
+    indices.sort_unstable();
+    indices.extend(new);
+    let result = query.search(indices.iter().map(|&i| labels[i].as_str()), cancel)?;
+    let count = result.total_matches - top.len();
+    Ok((result.hits.iter().map(|h| indices[h.index]).collect(), count))
+}
+
+fn run(root: PathBuf, settings: Settings, state: State, scan_cancel: Arc<AtomicBool>) {
     let (tx, rx) = mpsc::sync_channel(256);
     let (err_tx, err_rx) = mpsc::channel();
     let scan_root = root.clone();
+    let token = scan_cancel.clone();
     thread::spawn(move || {
-        // Keep the channel open until any root error has been published.
-        if let Err(e) = crate::files::scan(&scan_root, tx.clone()) { let _ = err_tx.send(e.to_string()); }
+        if let Err(e) = crate::files::scan(&scan_root, tx.clone(), &token) { let _ = err_tx.send(e.to_string()); }
         drop(tx);
     });
     let mut entries = Vec::<(PathBuf, EntryKind)>::new();
-    let mut heap = BinaryHeap::<Hit>::new();
-    let (mut generation, mut cursor, mut count) = (u64::MAX, 0, 0);
-    let mut query = String::new();
-    let mut compiled = crate::PathQuery::new("", false);
-    let mut candidates = Vec::<usize>::new();
-    let mut matches = Vec::<usize>::new();
-    let mut covered = 0;
-    let mut processed_prefix = 0;
+    let mut labels = Vec::<String>::new();
+    let mut corpus = None::<CandidateCorpus>;
     let mut scanning = true;
-    let mut dirty = true;
+    let mut generation = u64::MAX;
+    let mut cancel = Arc::new(AtomicBool::new(false));
+    let mut compiled = None::<Query>;
+    let mut query_error = "";
+    let mut scan_error = String::new();
+    let (mut top, mut count, mut cursor) = (Vec::<usize>::new(), 0, 0);
     let mut last = Instant::now() - Duration::from_secs(1);
-    let mut error = String::new();
+    let mut dirty = true;
     loop {
-        { let s = state.0.lock().unwrap(); if s.closed { return; } if s.generation != generation { generation = s.generation;
-            // Reuse even a partially processed prefix; unprocessed entries remain candidates.
-            if cursor >= candidates.len() && narrows(&query, &s.query) {
-                candidates = std::mem::take(&mut matches);
-                covered = processed_prefix;
-            } else { candidates.clear(); matches.clear(); covered = 0; }
-            query = s.query.clone(); compiled = crate::PathQuery::new(&query, false); cursor = 0; count = 0; heap.clear(); dirty = true; } }
-        if scanning && cursor >= candidates.len() + entries.len() - covered { for _ in 0..256 { match rx.try_recv() { Ok(p) => entries.push(p), Err(mpsc::TryRecvError::Empty) => break, Err(mpsc::TryRecvError::Disconnected) => { scanning = false; dirty = true; break; } } } }
-        if let Ok(e) = err_rx.try_recv() { error = e; dirty = true; }
-        let total = candidates.len() + entries.len() - covered;
-        let end = (cursor + 1024).min(total);
-        let first_hit = count == 0;
-        for position in cursor..end {
-            let index = if position < candidates.len() { candidates[position] } else { covered + position - candidates.len() };
-            let (path, kind) = &entries[index];
-            let Ok(relative) = path.strip_prefix(&root) else { continue; };
-            let label = relative.to_string_lossy();
-            if let Some(rank) = compiled.rank(&label) {
-                let rank = path.file_name().and_then(|n| n.to_str()).and_then(|n| compiled.rank(n)).map_or(rank, |r| r.min(rank));
-                matches.push(index);
-                count += 1;
-                let hit = Hit { rank, depth: relative.components().count(), label: label.into_owned(), path: path.clone(), kind: *kind };
-                if heap.len() < LIMIT { heap.push(hit); } else if heap.peek().is_some_and(|worst| &hit < worst) { heap.pop(); heap.push(hit); }
+        let changed = {
+            let s = state.0.lock().unwrap();
+            if s.closed { return; }
+            (s.generation != generation).then(|| (s.generation, s.query.clone(), s.cancel.clone()))
+        };
+        if let Some((new_generation, text, token)) = changed {
+            generation = new_generation;
+            cancel = token;
+            compiled = crate::search::compile(&text, settings).ok();
+            query_error = if compiled.is_none() { "Invalid search query" } else { "" };
+            top.clear(); count = 0; cursor = 0; dirty = true;
+            last = Instant::now() - Duration::from_secs(1);
+        }
+        // Drain discovery independently of the active query, even if it is invalid.
+        if scanning {
+            for _ in 0..BATCH {
+                match rx.try_recv() {
+                    Ok((path, kind)) => {
+                        if let Ok(relative) = path.strip_prefix(&root) {
+                            labels.push(relative.to_string_lossy().into_owned());
+                            entries.push((path, kind));
+                        }
+                    }
+                    Err(mpsc::TryRecvError::Empty) => break,
+                    Err(mpsc::TryRecvError::Disconnected) => { scanning = false; dirty = true; break; }
+                }
             }
         }
-        dirty |= cursor != end; cursor = end;
-        let busy = scanning || cursor < total;
-        processed_prefix = if cursor >= candidates.len() { covered + cursor - candidates.len() } else { 0 };
-        if dirty && (!busy || (first_hit && count > 0) || last.elapsed() >= Duration::from_millis(50)) {
-            let mut rows: Vec<_> = heap.iter().collect(); rows.sort_unstable();
-            let snapshot = Snapshot { generation, rows: rows.into_iter().map(|h| (h.label.clone(), h.path.clone(), h.kind)).collect(), count, busy, error: error.clone() };
-            let mut s = state.0.lock().unwrap(); if s.generation == generation { s.snapshot = Some(snapshot); }
-            dirty = false; last = Instant::now();
+        if let Ok(e) = err_rx.try_recv() { scan_error = e; dirty = true; }
+        let error = if query_error.is_empty() { scan_error.as_str() } else { query_error };
+        if let Some(corpus) = &corpus {
+            if dirty {
+                if let Some(query) = &compiled {
+                    let result = corpus.search_progressive(query, &cancel, &mut |result| {
+                        let top = result.hits.iter().map(|h| h.index).collect::<Vec<_>>();
+                        publish(&state, generation, corpus.values(), &entries, &top, result.total_matches, true, error);
+                    });
+                    let Ok((result, _)) = result else { continue; };
+                    top = result.hits.iter().map(|h| h.index).collect();
+                    count = result.total_matches;
+                }
+                publish(&state, generation, corpus.values(), &entries, &top, count, false, error);
+                dirty = false;
+            }
+        } else {
+            let end = (cursor + BATCH).min(entries.len());
+            if cursor < end {
+                if let Some(query) = &compiled {
+                    let Ok((next, new_count)) = merge(query, &labels, &top, cursor..end, &cancel) else { continue; };
+                    top = next; count += new_count;
+                }
+                cursor = end; dirty = true;
+            }
+            let busy = scanning || cursor < entries.len();
+            if dirty && (!busy || last.elapsed() >= Duration::from_millis(50)) {
+                publish(&state, generation, &labels, &entries, &top, count, busy, error);
+                dirty = false; last = Instant::now();
+            }
+            if !busy {
+                // Build once per scope; subsequent queries reuse the library's
+                // complete candidate index, not the previous visible hits.
+                // Preparation is cancellable when the scope is closed.
+                let Ok(prepared) = CandidateCorpus::new_cancellable(std::mem::take(&mut labels), &scan_cancel) else { return; };
+                corpus = Some(prepared);
+            }
         }
-        if cursor == total {
+        if corpus.is_some() || cursor == entries.len() {
             let guard = state.0.lock().unwrap();
             if !guard.closed && guard.generation == generation {
                 if scanning { drop(state.1.wait_timeout(guard, Duration::from_millis(20)).unwrap()); }
@@ -108,16 +165,65 @@ fn run(root: PathBuf, state: State) {
 mod tests {
     use super::*;
     #[test]
-    fn narrowing_is_safe() {
-        assert!(narrows("p", "python"));
-        assert!(narrows("alpha nested", "nested alpha2"));
-        assert!(!narrows("python", "py"));
-        assert!(!narrows("alpha nested", "alpha"));
+    fn merging_preserves_shared_ranking_count_and_indices() {
+        use rust_common_search::{Mode, Profile, Sort};
+        let labels = ["docs/Config3.toml", "config.toml", "config2.toml", "other.txt",
+            "deep/config.toml", "config.toml", "config10.toml"].map(str::to_owned);
+        let cancel = AtomicBool::new(false);
+        for mode in [Mode::Smart, Mode::Terms, Mode::Regex] {
+            for sort in [Sort::Rank, Sort::Input, Sort::Natural] {
+                let settings = Settings { mode, sort, limit: 2, ..Settings::preset(Profile::Files) };
+                let q = crate::search::compile("config", settings).unwrap();
+                let expected = q.search(labels.iter().map(String::as_str), &cancel).unwrap();
+                let (mut top, mut count) = (Vec::new(), 0);
+                for start in (0..labels.len()).step_by(2) {
+                    let end = (start + 2).min(labels.len());
+                    let (next, new_count) = merge(&q, &labels, &top, start..end, &cancel).unwrap();
+                    top = next;
+                    count += new_count;
+                }
+                assert_eq!(count, expected.total_matches);
+                assert_eq!(top, expected.hits.iter().map(|h| h.index).collect::<Vec<_>>());
+            }
+        }
     }
+    fn wait_final(search: &Search, generation: u64) -> Snapshot {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            if let Some(s) = search.take() { if s.generation == generation && !s.busy { return s; } }
+            assert!(Instant::now() < deadline);
+            thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    #[test]
+    fn query_reuses_full_scope_after_limit_and_recovers_from_invalid_regex() {
+        let root = tempfile::tempdir().unwrap();
+        for name in ["config.toml", "other.py", "third.txt"] {
+            std::fs::write(root.path().join(name), "").unwrap();
+        }
+        let settings = Settings { mode: crate::search::Mode::Regex, limit: 1,
+            ..Settings::preset(crate::search::Profile::Files) };
+        let search = Search::start(root.path().into(), settings);
+        let all = wait_final(&search, search.query(""));
+        assert_eq!(all.count, 3);
+        assert_eq!(all.rows.len(), 1);
+        let bad = wait_final(&search, search.query("["));
+        assert!(!bad.error.is_empty());
+        assert!(bad.rows.is_empty());
+        // Pick a name deliberately absent from the initial top-1.
+        let name = ["config.toml", "other.py", "third.txt"].into_iter()
+            .find(|name| *name != all.rows[0].0.as_str()).unwrap();
+        let recovered = wait_final(&search, search.query(&format!("^{}$", name.replace('.', r"\."))));
+        assert!(recovered.error.is_empty());
+        assert_eq!(recovered.count, 1);
+        assert_eq!(recovered.rows[0].1, root.path().join(name));
+    }
+
     #[test]
     fn unavailable_root_reports_error() {
         let dir = tempfile::tempdir().unwrap();
-        let search = Search::start(dir.path().join("missing"));
+        let search = Search::start(dir.path().join("missing"), Settings::preset(crate::search::Profile::Files));
         let deadline = Instant::now() + Duration::from_secs(5);
         loop {
             if let Some(s) = search.take() { if !s.busy {
@@ -136,7 +242,7 @@ mod tests {
         std::fs::create_dir_all(root.join("nested")).unwrap();
         std::fs::write(root.join("nested/alpha10.txt"), "").unwrap();
         std::fs::write(root.join("nested/alpha2.txt"), "").unwrap();
-        let search = Search::start(root.clone());
+        let search = Search::start(root.clone(), Settings { mode: crate::search::Mode::Terms, ..Settings::preset(crate::search::Profile::Files) });
         let generation = search.query("alpha nested");
         let deadline = Instant::now() + Duration::from_secs(5);
         loop {

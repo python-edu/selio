@@ -7,6 +7,7 @@ pub mod config;
 #[cfg(feature = "password-edit")]
 pub mod generator;
 pub mod file_search;
+pub mod search;
 // Preserve Selio's public compatibility API and its established AND-term,
 // overlapping fragment highlighting and case-sensitive natural ordering.
 pub use rust_common_matching::path_terms::{match_rank, match_ranges, natural_cmp, Query as PathQuery};

@@ -54,16 +54,21 @@ fn mounted_locations(info: &str) -> Vec<String> {
     roots.into_iter().collect()
 }
 
-pub fn scan(root: &Path, output: SyncSender<(PathBuf, EntryKind)>) -> io::Result<()> {
+pub fn scan(root: &Path, output: SyncSender<(PathBuf, EntryKind)>, cancel: &AtomicBool) -> io::Result<()> {
     if system_excluded(root) { return Err(io::Error::other("System directory excluded")); }
     let hidden_files = crate::config::hidden("hidden_files")?;
     let hidden_directories = crate::config::hidden("hidden_directories")?;
     let use_exclusions = crate::config::use_exclusions()?;
     let exclusions = if use_exclusions { crate::config::exclusions()? } else { vec![] };
-    scan_with_options(root, output, hidden_files, hidden_directories, &exclusions)
+    scan_with_options_cancel(root, output, hidden_files, hidden_directories, &exclusions, cancel)
 }
 
+#[cfg(test)]
 fn scan_with_options(root: &Path, output: SyncSender<(PathBuf, EntryKind)>, hidden_files: bool, hidden_directories: bool, exclusions: &[String]) -> io::Result<()> {
+    scan_with_options_cancel(root, output, hidden_files, hidden_directories, exclusions, &AtomicBool::new(false))
+}
+
+fn scan_with_options_cancel(root: &Path, output: SyncSender<(PathBuf, EntryKind)>, hidden_files: bool, hidden_directories: bool, exclusions: &[String], cancel: &AtomicBool) -> io::Result<()> {
     // Match existing Selio settings and mixed-entry scope.
     // The common library enforces protected credential/system directories
     // and does not recurse into links, including Windows reparse points.
@@ -80,8 +85,8 @@ fn scan_with_options(root: &Path, output: SyncSender<(PathBuf, EntryKind)>, hidd
         cross_mounts: true,
     };
     // Preserve the existing uncapped scan of the selected root. The host
-    // still owns the bounded presentation cache and cancels by dropping rx.
-    match walk(root, Limits::unbounded(), &options, &AtomicBool::new(false), |entry| {
+    // still owns the bounded presentation cache and cancels by flag and dropping rx.
+    match walk(root, Limits::unbounded(), &options, cancel, |entry| {
         output.send((root.join(entry.relative), entry.kind)).is_ok()
     }) {
         Ok(_) | Err(ScanError::Cancelled) => Ok(()),
