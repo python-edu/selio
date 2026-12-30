@@ -1285,12 +1285,12 @@ checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
 [[package]]
 name = "rust-common-filesystem"
 version = "0.1.1"
-source = "git+ssh://mygit/~/rust-common/rust-common.git?tag=v0.1.1#d90e07fca3f59d800ec60859dacb910dfdb5c427"
+source = "git+https://github.com/python-edu/rust-common.git?tag=v0.1.2#ddea67d6150960c691a2a2f077d905738775d866"
 
 [[package]]
 name = "rust-common-matching"
 version = "0.1.0"
-source = "git+ssh://mygit/~/rust-common/rust-common.git?tag=v0.1.1#d90e07fca3f59d800ec60859dacb910dfdb5c427"
+source = "git+https://github.com/python-edu/rust-common.git?tag=v0.1.2#ddea67d6150960c691a2a2f077d905738775d866"
 dependencies = [
  "regex",
  "unicode-normalization",

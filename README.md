@@ -111,3 +111,12 @@ GUI scale defaults to 0.85 on Linux and 1.0 on Windows. Set `gui_scale = 1.0` in
 Open **Set / Update** in the installed application. Selio checks `http://software.lan/selio/latest.toml` on demand, selects the package for its own system and feature variant, and offers a download only if a newer numeric version exists. Enter downloads; a separate Enter after verification installs and restarts the picker. The restarted executable confirms its own version and shows the result in Set / Update. Installation cannot be cancelled after the final confirmation. Escape backs out or cancels an active download. On Windows close other installed Selio windows and allow any secret clipboard owner to expire before installation. If restarting fails, reopen Selio manually; the hotkey configuration and password store are retained.
 
 The optional root TOML setting `update_source = "http://software.lan/selio"` points to a compatible distribution directory, without a trailing filename. This version uses unsigned HTTP metadata and SHA-256 only; use a trusted network/source. No background requests, no SSH or Rust toolchain required for binary updates. Requires curl (curl.exe on Windows), GNU tar and sha256sum on Linux, or Windows PowerShell 5.1 on Windows. Native GitHub Releases integration is not yet implemented.
+
+## Source code and license
+
+https://github.com/python-edu/selio
+
+License: [MIT](LICENSE).
+
+Shared Rust libraries:
+https://github.com/python-edu/rust-common

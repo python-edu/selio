@@ -11,7 +11,7 @@ The desktop executable uses winit, softbuffer and fontdue. The search core remai
 
 Future CI: native Linux and Windows builds, formatting, Clippy, tests, security audits and Android build/device validation. Never use a real password store for mutation tests.
 
-Local development does not require GitHub. Test the read-only CLI with `cargo run -- pass list` and `cargo run -- pass search QUERY`. Copy only after verifying the selected identifier. Selio handles clipboard expiry; decrypted values pass through memory and private pipes.
+Source builds use public GitHub dependencies. Test the read-only CLI with `cargo run -- pass list` and `cargo run -- pass search QUERY`. Copy only after verifying the selected identifier. Selio handles clipboard expiry; decrypted values pass through memory and private pipes.
 
 The desktop GUI uses software rendering with X11/Wayland support. Run `selio` for the menu or `selio pass` for the password picker. Set SELIO_FONT to a local TrueType font if automatic lookup fails. No fonts are bundled. Verify shared text editing on both desktops and with both feature variants. Test Set / Exclusions / Add, Manual editor, Files and password search, management names, ordinary fields, masked/visible password, multiline notes and generator Length/Include/Exclude. In each input insert in the middle, navigate with Left/Right/Home/End, select with Shift+arrows and mouse drag, copy/cut/paste selected text, and edit long Unicode values with combining marks/emoji. In Files verify Up/Down and incremental ranking and Ctrl+C with and without a text selection. In notes verify line navigation, Ctrl+Home/End and Ctrl+S; in the generator verify Tab and numeric validation. Use only dummy secrets for clipboard tests (expiry after 45 seconds if unchanged). Verify the editor separately on both desktops: paste a native executable path with spaces using Ctrl+V, cycle directory and file names using Tab and Shift+Tab (including empty or ambiguous prefixes in C:/Users/ and C:\Users\), descend into a selected directory with Enter or a separator, and save a quoted path with arguments. Verify opening a text file with the configured editor. Android, IME and accessibility remain unverified. A graphical GPG pinentry may be needed.
 
@@ -85,22 +85,29 @@ Run `cargo test` and `cargo test --features password-edit`. For manual checks us
 
 On the Linux development host, use ~/tools/selio and ~/tools/edutor as primary checkouts; other absolute paths remain supported. Linked worktrees under ~/tools/worktrees are for isolated refactoring. Run just apply PATH to apply a patch to the current checkout without changing branch or installing, just test for native tests and just build for an uninstalled release build. Use just install, patch, sync, commit, promote, release and publish only in the primary checkout. Source installers refuse linked checkouts; ordinary extracted binary packages still work. Server paths on mygit/debserver are unchanged.
 
-
 ## Rust Common integration
 
-The matching and filesystem crates are pinned to Rust Common tag v0.1.1.
-The integrated checkout requires access to the existing mygit SSH server.
-Set `CARGO_NET_GIT_FETCH_WITH_CLI=true` on Linux or
-`$env:CARGO_NET_GIT_FETCH_WITH_CLI = "true"` in PowerShell when using the
-SSH alias. On the first integration run `cargo check` to resolve the
-dependency into Cargo.lock before `just test`. Review and commit Cargo.lock.
-Do not install from a linked worktree. Future public mirrors need a
-publicly accessible Rust Common dependency, not a private LAN-only URL.
+The matching and filesystem crates use tag v0.1.2 from
+https://github.com/python-edu/rust-common.
 
-### Updating Rust Common
+Building Selio no longer requires access to the private mygit
+repository for shared libraries. Commit Cargo.lock.
 
-Check published tags and the Rust Common DEVELOPMENT.md, PROJECT_STATUS.md
-and docs/API.md before changing dependencies. Update only when required.
-Pin all shared crates to one tag, test Selio and commit Cargo.lock.
+Check the Rust Common API and project status before updating
+dependencies. Pin all shared crates to the same validated tag.
+Test after an update. Do not duplicate shared implementations.
 
 Documentation: http://docs.lan/rust-common.html
+
+## Repository synchronization
+
+- origin: private mygit repository.
+- github: public https://github.com/python-edu/selio.git.
+- After just commit: git push github develop
+- After just promote: git push github main
+- After publishing a release on mygit:
+  git fetch origin --tags
+  git push github --tags
+
+Never force-push or rewrite published tags.
+The existing binary release workflow remains unchanged.

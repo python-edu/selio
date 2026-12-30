@@ -83,3 +83,11 @@ configuration, native path identity and mixed link types.
 Credential directories/reparse targets are protected by the library.
 No new app features or Smart mode changes are introduced.
 Final adapter verified on Legion: 51 default and 69 password-edit tests passed, Cargo.lock resolved, release build and installer tests passed. Windows and macOS verification remain pending.
+
+## Public source distribution
+
+- MIT license.
+- Rust Common v0.1.2 from public GitHub.
+- Matching and filesystem behavior unchanged.
+- Existing binary release workflow remains unchanged.
+- Legion: 51 default and 69 password-edit tests passed; release build and installer tests OK.
