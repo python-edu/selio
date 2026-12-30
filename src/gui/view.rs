@@ -1,6 +1,22 @@
 //! Picker presentation.
 use super::{Page, Picker, ROW_TOP, render::*, SettingsPage::*};
 use std::{io, num::NonZeroU32};
+use unicode_segmentation::UnicodeSegmentation;
+
+fn fit_column(font: &ScaledFont, value: &str, width: usize) -> String {
+    if text_width(font, value) <= width { return value.to_owned(); }
+    let ellipsis = text_width(font, "…");
+    if ellipsis > width { return String::new(); }
+    let mut result = String::new();
+    let mut used = ellipsis;
+    for grapheme in value.graphemes(true) {
+        let next = text_width(font, grapheme);
+        if used.saturating_add(next) > width { break; }
+        used += next; result.push_str(grapheme);
+    }
+    result.push('…');
+    result
+}
 
 // Only data lists have a useful count; menus and input screens show actions.
 fn footer_text(page: Page, count: usize, cached: usize, busy: bool, exclusions: Option<&str>) -> String {
@@ -96,7 +112,7 @@ impl Picker {
                 lines.push((self.shortcuts.label(Action::DeletePassword), "Delete selected entry (confirm)"));
             }
             Page::Applications => { lines.push(row("Enter", "Launch application")); lines.push(row("Tab / header", "Switch to running windows")); },
-            Page::Windows => { lines.push(row("Enter", "Activate selected window")); lines.push(row("Tab / header", "Switch to installed applications")); },
+            Page::Windows => { lines.push(row("Search", "Number = ID; text = application name")); lines.push(row("Enter", "Activate selected window")); lines.push(row("Tab / header", "Switch to installed applications")); },
             Page::Drives => lines.push(row("Enter", "Choose location")),
             Page::Settings(ManualEditor) => {
                 lines.push(row("Tab / Shift+Tab", "Complete executable path"));
@@ -153,6 +169,7 @@ impl Picker {
         let help_lines = self.help.then(|| self.help_lines());
         #[cfg(feature = "password-edit")]
         let delete_label = self.delete_hint_label();
+        let row_top = self.row_top();
         let surface = self.surface.as_mut().ok_or("No surface")?;
         surface.resize(w,h).map_err(|e| e.to_string())?;
         let mut buf = surface.buffer_mut().map_err(|e| e.to_string())?;
@@ -237,10 +254,42 @@ impl Picker {
         let value_x = if values.is_empty() { 0 } else {
             px(28) + self.entries.iter().map(|key| text_width(font,key)).max().unwrap_or(0) + px(24)
         };
+        // The extra header row is part of the list geometry in Running apps.
+        // Fixed ID and bounded workspace columns leave the remaining width
+        // for the application name, even on narrow/large-DPI windows.
+        let id_x = px(28);
+        let id_width = text_width(font, &self.windows.len().to_string()).max(text_width(font,"ID"));
+        let workspace_x = id_x + id_width + px(24);
+        let workspace_width = self.windows.iter().map(|target| text_width(font,&target.workspace))
+            .max().unwrap_or(0).max(text_width(font,"Workspace"))
+            .min(px(220)).min(w.saturating_sub(workspace_x + px(100)));
+        let app_x = workspace_x + workspace_width + px(24);
+        let app_width = w.saturating_sub(app_x + px(28));
+        let numeric = self.page == Page::Windows && super::numeric_window_index(&self.query,self.windows.len()).is_some();
+        if self.page == Page::Windows {
+            let header_y = px(ROW_TOP) + px(18);
+            text(&mut buf,w,h,font,id_x,header_y,"ID",0xa0a4aa);
+            text(&mut buf,w,h,font,workspace_x,header_y,&fit_column(font,"Workspace",workspace_width),0xa0a4aa);
+            text(&mut buf,w,h,font,app_x,header_y,&fit_column(font,"Application",app_width),0xa0a4aa);
+        }
         for (i,row) in rows.iter().enumerate() {
-            let y = px(ROW_TOP)+i*px(26);
+            let y = px(row_top)+i*px(26);
             let selected = i+self.offset == self.selected;
             if selected { for line in y..(y+px(26)).min(h) { if w > px(40) { buf[line*w+px(20)..(line+1)*w-px(20)].fill(0x465747); } } }
+            if self.page == Page::Windows {
+                if let Some(&index) = self.window_rows.get(i + self.offset) {
+                    if let Some(target) = self.windows.get(index) {
+                        let id = (index + 1).to_string();
+                        text(&mut buf,w,h,font,id_x,y+px(19),&id,if numeric {0xefc36b} else {0xb0b4ba});
+                        let workspace = fit_column(font,&target.workspace,workspace_width);
+                        text(&mut buf,w,h,font,workspace_x,y+px(19),&workspace,0xa0a4aa);
+                        let name = fit_column(font,&target.label,app_width);
+                        let ranges = if numeric { Vec::new() } else { self.compiled_search.as_ref().and_then(|q| q.match_ranges(&target.label)).unwrap_or_default() };
+                        text_row(&mut buf,w,h,font,app_x,y+px(19),&name,0xe2e4e6,&ranges,0);
+                    }
+                }
+                continue;
+            }
             let destructive = (self.page == Page::Settings(Root) && row == "Restore all defaults") || (self.page == Page::Settings(RestoreDefaults) && row == "Confirm restore all defaults");
             #[cfg(feature = "password-edit")]
             let missing = self.page == Page::Manage && self.management.missing(row);
@@ -250,7 +299,7 @@ impl Picker {
             let ranges = if destructive || missing || settings_entry { Vec::new() } else if self.page == Page::Applications {
                 self.application_rows.get(i + self.offset).and_then(|&index| self.applications.get(index))
                     .and_then(|app| self.compiled_search.as_ref().and_then(|q| q.match_ranges(&app.name))).unwrap_or_default()
-            } else if matches!(self.page, Page::Files | Page::Passwords | Page::Windows) {
+            } else if matches!(self.page, Page::Files | Page::Passwords) {
                 self.compiled_search.as_ref().and_then(|q| q.match_ranges(row)).unwrap_or_default()
             } else { selio::match_ranges(&self.query,row,false) };
             let prefix = if self.page == Page::Files || self.page == Page::Passwords { row.rfind(['/', '\\']).map_or(0, |i| i+1) } else { 0 };

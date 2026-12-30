@@ -154,3 +154,11 @@ monotonic). Preserve full-corpus matching, native paths and cancellation while
 keeping the visible result list bounded.
 
 - Applications / Running apps use clearly separated header labels, with an orange underlined active label. Keep the existing selio windows command.
+
+
+- Applications shows concise standard app names, with numeric duplicate
+  suffixes instead of internal launcher IDs. Running apps shows ID,
+  Workspace, Application; numeric-only queries select the exact stable
+  one-based row ID, text matches the app name only. Prefer real workspace
+  names or indices when supported; provide explicit unknown/group labels
+  when a platform cannot expose OS names or numbers.

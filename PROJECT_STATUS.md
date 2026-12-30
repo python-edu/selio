@@ -180,3 +180,13 @@ rename the visible window picker Running apps. Add Alt+A/D to the Windows
 listener and Mod+A/D installation for active i3 configurations, including
 the user's included Rofi file. Native verification of this follow-up is
 pending. Keep the LAN updater unchanged.
+
+
+## Running apps columns and shorter application names
+
+The user confirmed the previous installer and active-tab patch on Debian/i3
+and requested concise names, an ID column, actual workspace labels, and
+application-name search. Numeric-only queries now select stable row IDs,
+not workspace numbers. X11 uses native EWMH labels. Windows uses public
+membership and GUID group labels rather than claiming actual Task View
+desktop numbers. Both native builds and activation behaviour need testing.

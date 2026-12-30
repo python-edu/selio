@@ -1,6 +1,7 @@
 //! Discover installed application launchers, not arbitrary binaries or scripts.
 //! Launch through a platform adapter; never interpret search text as a command.
 use std::{collections::{HashMap, HashSet}, fs, io, path::{Path, PathBuf}};
+use unicode_segmentation::UnicodeSegmentation;
 
 #[derive(Debug, Clone)]
 pub struct Application {
@@ -14,6 +15,7 @@ pub struct Application {
 
 impl Application {
     fn new(name: String, path: PathBuf, id: String) -> Self {
+        let name = short_name(&name);
         Self { label: name.clone(), name, path, id, #[cfg(windows)] packaged: false }
     }
 
@@ -26,13 +28,57 @@ impl Application {
     }
 }
 
+/// Prefer recognizable application names, never show a launcher ID or path.
+pub(crate) fn short_name(raw: &str) -> String {
+    let clean = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+    let clean: String = clean.chars().filter(|c| !c.is_control()).collect();
+    let bare = clean.strip_suffix(".exe").or_else(|| clean.strip_suffix(".EXE")).unwrap_or(&clean);
+    let known = match bare.to_ascii_lowercase().as_str() {
+        "google-chrome" | "chrome" | "google chrome" | "com.google.chrome" => "Google Chrome",
+        "chromium" | "chromium-browser" | "org.chromium.chromium" => "Chromium",
+        "brave" | "brave-browser" | "com.brave.browser" => "Brave",
+        "firefox" | "firefox-esr" | "org.mozilla.firefox" => "Firefox",
+        "msedge" | "microsoft edge" => "Microsoft Edge",
+        "googledrivefs" | "google-drive" | "google drive" | "dysk google" | "com.google.drive" => "Google Drive",
+        "proton-mail" | "proton mail" => "Proton Mail",
+        "kitty" => "Kitty",
+        "windowsterminal" | "wt" | "windows terminal" | "terminal" => "Terminal",
+        "powershell" | "pwsh" => "PowerShell",
+        "cmd" => "Command Prompt",
+        "explorer" => "File Explorer",
+        "winword" => "Word",
+        "excel" => "Excel",
+        "powerpnt" => "PowerPoint",
+        "outlook" => "Outlook",
+        "notepad" => "Notepad",
+        "code" | "visual studio code" => "Visual Studio Code",
+        "org.gnome.nautilus" => "Files",
+        "org.gnome.terminal" => "Terminal",
+        _ => bare,
+    };
+    compact(known, 48)
+}
+
+pub(crate) fn compact(text: &str, max: usize) -> String {
+    let mut parts = text.graphemes(true);
+    let prefix: String = parts.by_ref().take(max).collect();
+    if parts.next().is_some() { format!("{prefix}…") } else { prefix }
+}
+
 fn finish(mut apps: Vec<Application>) -> Vec<Application> {
-    let mut names = HashMap::new();
-    for app in &apps { *names.entry(app.name.to_lowercase()).or_insert(0usize) += 1; }
-    for app in &mut apps {
-        if names[&app.name.to_lowercase()] > 1 { app.label = format!("{} — {}", app.name, app.id); }
-    }
+    apps.retain(|app| !app.name.is_empty());
     apps.sort_by(|a,b| crate::natural_cmp(&a.name.to_lowercase(), &b.name.to_lowercase()).then_with(|| a.id.cmp(&b.id)));
+    let mut totals = HashMap::new();
+    for app in &apps { *totals.entry(app.name.to_lowercase()).or_insert(0usize) += 1; }
+    let mut seen = HashMap::new();
+    for app in &mut apps {
+        let key = app.name.to_lowercase();
+        if totals[&key] > 1 {
+            let number = seen.entry(key).or_insert(0usize);
+            *number += 1;
+            app.label = format!("{} ({})", app.name, number);
+        }
+    }
     apps
 }
 
@@ -90,10 +136,7 @@ mod platform {
         roots.into_iter().filter(|p| seen.insert(p.clone())).map(|p| p.join("applications")).collect()
     }
 
-    fn locale() -> String {
-        ["LC_ALL", "LC_MESSAGES", "LANG"].into_iter().find_map(|k| env::var(k).ok().filter(|s| !s.is_empty())).unwrap_or_default()
-    }
-
+    #[cfg(test)]
     fn locale_keys(locale: &str) -> Vec<String> {
         // lang_COUNTRY.ENCODING@MODIFIER -> lang_COUNTRY@MODIFIER, etc.
         let (base, modifier) = locale.split_once('@').map_or((locale, None), |(a,b)| (a,Some(b)));
@@ -177,7 +220,7 @@ mod platform {
     pub(super) fn discover(cancelled: &impl Fn() -> bool) -> io::Result<Vec<Application>> {
         let desktop = env::var("XDG_CURRENT_DESKTOP").unwrap_or_default();
         let desktops: Vec<_> = desktop.split(':').filter(|s| !s.is_empty()).collect();
-        Ok(discover_in(&roots(), &locale_keys(&locale()), &desktops, &crate::config::available, cancelled))
+        Ok(discover_in(&roots(), &[], &desktops, &crate::config::available, cancelled))
     }
 
     pub(super) fn launch(path: &Path) -> io::Result<()> {
@@ -359,6 +402,19 @@ mod platform {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn short_names_do_not_show_internal_launcher_ids() {
+        assert_eq!(short_name("Dysk Google"), "Google Drive");
+        assert_eq!(short_name("Brave-browser"), "Brave");
+        assert_eq!(short_name("WindowsTerminal.exe"), "Terminal");
+        let apps = finish(vec![
+            Application::new("Google Drive".into(), PathBuf::from("a"), "long.internal.id.1".into()),
+            Application::new("Google Drive".into(), PathBuf::from("b"), "long.internal.id.2".into()),
+        ]);
+        assert_eq!(apps[0].label, "Google Drive (1)");
+        assert_eq!(apps[1].label, "Google Drive (2)");
+        assert_eq!(compact("aść", 2), "aś…");
+    }
     #[test]
     fn search_keeps_duplicate_names_as_distinct_targets() {
         let apps = finish(vec![

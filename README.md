@@ -101,7 +101,7 @@ picker remains open.
 Linux discovers XDG desktop entries, including standard Flatpak and Snap
 export directories. User entries take precedence over system entries with
 the same desktop-file ID; hidden, restricted or unavailable entries are not
-listed. Names use the session locale. GIO (`gio launch`, Debian package
+listed. Prefer the standard (unlocalized) application name; familiar aliases use common English names. GIO (`gio launch`, Debian package
 `libglib2.0-bin`) launches the exact desktop file; a missing GIO helper is
 reported, not replaced with a shell. This does not depend on Rofi, i3, X11
 or Wayland specifically. On a minimal installation GIO must be present
@@ -118,16 +118,30 @@ not enumerated. The search is not an exact replica of Windows Search.
 
 Open Running apps from the main menu or run `selio windows` (the existing
 command is retained). In Applications or Running apps, Tab or a click on the
-other header label switches modes, preserving the query. The active label
+other header label switches modes, preserving the query. Applications displays
+concise names rather than launcher IDs; duplicate names get short numeric
+suffixes. The active label
 is orange and underlined, with a divider between the tabs.
 Enter launches an installed app or activates the selected existing window.
 Escape closes a direct invocation or returns to the main menu. F1 shows
-the current actions. The window list is refreshed when entering the mode;
+the current actions. Running apps displays three columns: ID (stable one-based position for the
+current snapshot), Workspace and Application (short app name, not document
+or browser tab title when the platform exposes an application identity).
+A numeric-only query selects the exact ID; other queries use the configured
+search mode on application names only, never on workspace labels. Enter
+activates the selected window. Filtering does not renumber the rows. The
+window list is refreshed when entering the mode;
 if activation fails (including an already closed window), Selio remains open.
 
 Linux X11 uses the EWMH client list and activation protocol, including i3
 and other compatible window managers. Windows uses native top-level
-window enumeration and foreground activation, which the OS may refuse.
+window enumeration, process names and foreground activation, which the OS may refuse.
+On X11 the Workspace column shows the EWMH desktop name or a one-based
+desktop index; `All` means sticky and `—` is unavailable. On Windows the
+public virtual desktop manager provides membership and GUIDs, not the
+Task View names/numbers; show `Current` or locally assigned `Other N`
+groups for identifiable windows on another desktop, and `—` when unknown.
+Windows may refuse cross-desktop activation; the picker remains open.
 Native Wayland window switching is not implemented; Selio reports that
 capability as unavailable rather than showing a misleading Xwayland-only
 list. No window titles are logged or stored.

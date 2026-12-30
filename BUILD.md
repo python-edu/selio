@@ -208,3 +208,22 @@ and Mod+D, and verify other Rofi bindings are unchanged. Ensure an unrelated
 binding is not overwritten, repeat install is idempotent, validation failure
 rolls back, and uninstall restores the previous shortcuts. The isolated
 installer test stubs i3 IPC and validation; real i3 reload needs native testing.
+
+
+### Running apps columns
+
+On i3 name two workspaces and open several windows of one application.
+Confirm the rows show each actual workspace label and short application
+name (no tab titles or terminal directory paths). Filter by ID 3; only ID
+3 should remain, without renumbering. Filter by application name; matching
+IDs remain stable, and the workspace label is not a search field. Check
+zero, unavailable IDs, keyboard/selection, clicks on the column header,
+and scrolling with DPI scaling. Duplicate installed application names
+should have short numeric suffixes rather than IDs or paths; test Google
+Drive, Chromium, Brave and Terminal where available.
+
+On Windows check application names derived from the process identity,
+Current/Other group labels on multiple virtual desktops, unavailable
+membership, and whether the OS grants foreground activation. The public
+virtual desktop API does not provide Task View ordering/names; the Other
+numbers are snapshot-local group labels, not OS desktop numbers.

@@ -175,3 +175,12 @@ The i3 helper reads the active root and included config paths from IPC,
 writes only eligible user-owned config files with backups, checks the real
 root with i3 -C before reload, and preserves restoration state. It is
 optional and never runs a global keyboard listener on Linux.
+
+
+Running apps retains snapshot indices as UI IDs, separate from native
+activation identifiers; the numeric-only selector produces the exact
+row without searching workspace labels. The row header and click/scroll
+geometry share the additional column-header height. X11 reads
+_NET_WM_DESKTOP and _NET_DESKTOP_NAMES; Windows queries process identity
+and the public IVirtualDesktopManager for membership and GUID grouping,
+without undocumented desktop names/order or changing desktop assignment.

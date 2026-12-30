@@ -25,6 +25,7 @@ use background::{PasswordList, ApplicationList, WindowList, ListJob};
 
 const HEADER_EXTRA: usize = 14;
 const ROW_TOP: usize = 74 + HEADER_EXTRA;
+const WINDOW_COLUMNS_HEIGHT: usize = 26;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Page { Menu, Files, Drives, Passwords, Applications, Windows, Settings(SettingsPage), #[cfg(feature = "password-edit")] Manage }
@@ -286,10 +287,21 @@ impl Picker {
                 self.cached = self.application_rows.iter().map(|&i| self.applications[i].label.clone()).collect();
             }
             if self.page == Page::Windows {
-                let result = compiled.search(self.windows.iter().map(|window| window.label.as_str()), &std::sync::atomic::AtomicBool::new(false))
-                    .expect("uncancelled window search");
-                self.count = result.total_matches;
-                self.window_rows = result.hits.into_iter().map(|h| h.index).collect();
+                if self.query.trim().is_empty() {
+                    // Browse rows in snapshot order: IDs must appear 1, 2, 3...
+                    self.count = self.windows.len();
+                    self.window_rows = (0..self.count).collect();
+                } else if let Some(index) = numeric_window_index(&self.query, self.windows.len()) {
+                    // A numeric-only query addresses the original 1-based ID,
+                    // not the workspace or a substring of the application name.
+                    self.window_rows = index.into_iter().collect();
+                    self.count = self.window_rows.len();
+                } else {
+                    let result = compiled.search(self.windows.iter().map(|window| window.label.as_str()), &std::sync::atomic::AtomicBool::new(false))
+                        .expect("uncancelled window search");
+                    self.count = result.total_matches;
+                    self.window_rows = result.hits.into_iter().map(|h| h.index).collect();
+                }
                 self.cached = self.window_rows.iter().map(|&i| self.windows[i].label.clone()).collect();
             }
             if self.page == Page::Passwords {
@@ -314,7 +326,8 @@ impl Picker {
             self.cached = rows.into_iter().map(|(_,s)| s.clone()).collect();
         }
     }
-    fn visible(&self) -> usize { self.window.as_ref().map(|w| ((w.inner_size().height as usize).saturating_sub(((116 + HEADER_EXTRA) as f64 * (w.scale_factor() * self.gui_scale)).round() as usize) / (26.0 * (w.scale_factor() * self.gui_scale)).round().max(1.0) as usize).max(1)).unwrap_or(1) }
+    fn row_top(&self) -> usize { ROW_TOP + if self.page == Page::Windows { WINDOW_COLUMNS_HEIGHT } else { 0 } }
+    fn visible(&self) -> usize { self.window.as_ref().map(|w| ((w.inner_size().height as usize).saturating_sub(((self.row_top() + 42) as f64 * (w.scale_factor() * self.gui_scale)).round() as usize) / (26.0 * (w.scale_factor() * self.gui_scale)).round().max(1.0) as usize).max(1)).unwrap_or(1) }
     fn adjust(&mut self) {
         self.selected = self.selected.min(self.cached.len().saturating_sub(1));
         if self.selected < self.offset { self.offset = self.selected; }
@@ -741,7 +754,7 @@ impl ApplicationHandler for Picker {
                         }
                     }
                 }
-                let top = (ROW_TOP as f64 * scale).round();
+                let top = (self.row_top() as f64 * scale).round();
                 if !self.help && self.mouse.1>=top {let row=((self.mouse.1-top)/(26.0 * scale).round().max(1.0)) as usize; if row<self.visible() && row+self.offset<self.cached.len(){self.selected=row+self.offset;self.activate(el);}}
             },
             WindowEvent::MouseWheel{delta,..}=>{if self.help {return;} let y=match delta{MouseScrollDelta::LineDelta(_,y)=>y as f64,MouseScrollDelta::PixelDelta(p)=>p.y/(26.0 * self.window.as_ref().map_or(1.0, |w| w.scale_factor() * self.gui_scale)).round().max(1.0)};if y>0.0{self.selected=self.selected.saturating_sub(y.ceil() as usize);}else{self.selected=self.selected.saturating_add((-y).ceil() as usize);}},
@@ -750,6 +763,14 @@ impl ApplicationHandler for Picker {
         if let Some(w)=&self.window {w.request_redraw();}
     }
 }
+/// Some(None) means an ID query without a matching row (zero, out of range
+/// or overflow). None means search by name using the selected search mode.
+fn numeric_window_index(query: &str, len: usize) -> Option<Option<usize>> {
+    let query = query.trim();
+    if query.is_empty() || !query.bytes().all(|b| b.is_ascii_digit()) { return None; }
+    Some(query.parse::<usize>().ok().and_then(|n| n.checked_sub(1)).filter(|&i| i < len))
+}
+
 fn app_tab_positions(font: &render::ScaledFont) -> (usize,usize) {
     let left = (20.0 * font.scale).round() as usize;
     let second = left + render::text_width_at(font,"Applications",19.0) + (36.0 * font.scale).round() as usize;
@@ -867,6 +888,17 @@ mod tests {
         assert_eq!(files_destination(saved.clone(), Some(new.clone())).unwrap(), (new.clone(), "numpy.py żółć".to_owned()));
         assert_eq!(files_destination(saved, None).unwrap(), (old, "numpy.py żółć".to_owned()));
         assert_eq!(files_destination(None, Some(new.clone())).unwrap(), (new, String::new()));
+    }
+    #[test]
+    fn numeric_window_ids_are_stable_and_exact() {
+        assert_eq!(numeric_window_index("3", 12), Some(Some(2)));
+        assert_eq!(numeric_window_index(" 03 ", 12), Some(Some(2)));
+        assert_eq!(numeric_window_index("0", 12), Some(None));
+        assert_eq!(numeric_window_index("13", 12), Some(None));
+        assert_eq!(numeric_window_index("999999999999999999999999999999", 12), Some(None));
+        assert_eq!(numeric_window_index("Chrome", 12), None);
+        assert_eq!(numeric_window_index("workspace 3", 12), None);
+        assert_eq!(numeric_window_index("", 12), None);
     }
     #[test]
     fn main_menu_order() {
