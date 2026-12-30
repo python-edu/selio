@@ -4,12 +4,16 @@ use std::io;
 use std::time::{Duration, Instant};
 use winit::event_loop::{ActiveEventLoop, ControlFlow};
 
-pub(super) struct PasswordList {
-    pub(super) receiver: std::sync::mpsc::Receiver<io::Result<(Vec<String>, selio::pass::Manager)>>,
+pub(super) type PasswordList = ListJob<(Vec<String>, selio::pass::Manager)>;
+pub(super) type ApplicationList = ListJob<Vec<selio::applications::Application>>;
+pub(super) type WindowList = ListJob<Vec<selio::windows::Target>>;
+
+pub(super) struct ListJob<T> {
+    pub(super) receiver: std::sync::mpsc::Receiver<io::Result<T>>,
     pub(super) cancelled: std::sync::Arc<std::sync::atomic::AtomicBool>,
     pub(super) worker: Option<std::thread::JoinHandle<()>>,
 }
-impl Drop for PasswordList {
+impl<T> Drop for ListJob<T> {
     fn drop(&mut self) {
         self.cancelled.store(true, std::sync::atomic::Ordering::Relaxed);
         if let Some(worker) = self.worker.take() { let _ = worker.join(); }
@@ -23,7 +27,7 @@ impl Picker {
         if self.field.as_ref().is_some_and(super::field::Field::busy) { return true; }
         #[cfg(feature = "password-edit")]
         if self.deletion.as_ref().is_some_and(super::delete::Deletion::running) { return true; }
-        self.password_list.is_some() || (self.search.is_some() && self.search_busy)
+        self.password_list.is_some() || self.application_list.is_some() || self.window_list.is_some() || self.application_launch.is_some() || (self.search.is_some() && self.search_busy)
     }
 
     pub(super) fn poll_background(&mut self, el: &ActiveEventLoop) {
@@ -32,6 +36,46 @@ impl Picker {
         self.poll_field();
         #[cfg(feature = "password-edit")]
         self.poll_delete();
+        if let Some(receiver) = &self.application_list {
+            use std::sync::mpsc::TryRecvError;
+            match receiver.receiver.try_recv() {
+                Err(TryRecvError::Empty) => {},
+                result => {
+                    self.application_list = None;
+                    match result {
+                        Ok(Ok(apps)) => self.applications = apps,
+                        Ok(Err(e)) => self.error = crate::diagnostic::message("Application discovery failed", &e),
+                        Err(_) => self.error = "Application discovery stopped".into(),
+                    }
+                    self.refresh();
+                    if let Some(w) = &self.window { w.request_redraw(); }
+                }
+            }
+        }
+        if let Some(receiver) = &self.window_list {
+            use std::sync::mpsc::TryRecvError;
+            match receiver.receiver.try_recv() {
+                Err(TryRecvError::Empty) => {},
+                result => {
+                    self.window_list = None;
+                    match result {
+                        Ok(Ok(windows)) => { self.windows = windows; self.refresh(); }
+                        Ok(Err(e)) => { crate::diagnostic::record("Window discovery failed", Some(e.kind())); self.window_discovery_error = Some(e.to_string()); self.refresh(); }
+                        Err(_) => { self.window_discovery_error = Some("Window discovery stopped".into()); self.refresh(); },
+                    }
+                    if let Some(w) = &self.window { w.request_redraw(); }
+                }
+            }
+        }
+        if self.application_launch.as_ref().is_some_and(|job| job.is_finished()) {
+            let job = self.application_launch.take().expect("finished launch");
+            match job.join() {
+                Ok(Ok(())) => el.exit(),
+                Ok(Err(e)) => { crate::diagnostic::record(if self.page == super::Page::Windows { "Window activation failed" } else { "Application launch failed" }, Some(e.kind())); self.error = e.to_string(); }
+                Err(_) => self.error = "Application launch worker stopped".into(),
+            }
+            if let Some(w) = &self.window { w.request_redraw(); }
+        }
         if let Some(receiver) = &self.password_list {
             use std::sync::mpsc::TryRecvError;
             match receiver.receiver.try_recv() {

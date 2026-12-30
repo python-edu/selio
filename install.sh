@@ -27,12 +27,15 @@ tmp=$(mktemp "$bin/.selio.XXXXXX")
 trap 'rm -f "$tmp"' EXIT
 install -m 755 "$source" "$tmp"
 mv -fT "$tmp" "$bin/selio"
-cat > "$apps/selio.desktop" <<'DESKTOP'
+# Exec uses the actual installed path; graphical sessions need not inherit
+# the shell's PATH. Escape the two layers (Exec quoting and desktop strings).
+exec_path=$(printf '%s' "$bin/selio" | sed 's/\\/\\\\/g; s/["$`]/\\&/g; s/%/%%/g; s/\\/\\\\/g')
+cat > "$apps/selio.desktop" <<DESKTOP
 [Desktop Entry]
 Type=Application
 Name=Selio
-Exec=selio
+Exec="$exec_path"
 Terminal=false
 Categories=Utility;
 DESKTOP
-printf '%s\n' 'Selio installed in ~/.local/bin. Ensure it is on your desktop and shell PATH.'
+printf '%s\n' 'Selio installed in ~/.local/bin and registered in the desktop application menu.'

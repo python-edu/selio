@@ -115,18 +115,38 @@ fn text_without_extension(path: &Path) -> bool {
     std::fs::File::open(path).and_then(|f| f.take(8192).read_to_end(&mut sample)).is_ok() && text_sample(&sample)
 }
 
+// Only static context and the error kind reach the GUI. No file names,
+// command arguments, configuration contents or raw OS messages are logged.
+fn open_error(context: &str, error: io::Error) -> io::Error {
+    io::Error::new(error.kind(), format!("{context}: {:?}", error.kind()))
+}
+
+fn open_metadata(path: &Path) -> io::Result<std::fs::Metadata> {
+    std::fs::metadata(path).map_err(|e| open_error("Selected path unavailable", e))
+}
+
 pub fn open(path: &Path) -> io::Result<()> {
-    let textual = path.is_file() && path.extension().and_then(|e| e.to_str()).is_some_and(|e| matches!(e.to_ascii_lowercase().as_str(), "txt" | "md" | "rs" | "py" | "toml" | "csv" | "json" | "yaml" | "yml" | "sh" | "c" | "cpp" | "h" | "js" | "css" | "ini" | "log" | "tex" | "bib"));
-    let textual = textual || (path.is_file() && text_without_extension(path));
+    let is_file = open_metadata(path)?.is_file();
+    let textual = is_file && path.extension().and_then(|e| e.to_str()).is_some_and(|e| matches!(e.to_ascii_lowercase().as_str(), "txt" | "md" | "rs" | "py" | "toml" | "csv" | "json" | "yaml" | "yml" | "sh" | "c" | "cpp" | "h" | "js" | "css" | "ini" | "log" | "tex" | "bib"));
+    let textual = textual || (is_file && text_without_extension(path));
     if textual {
-        let editor = crate::config::editor()?;
+        let editor = crate::config::editor().map_err(|e| open_error("Cannot read editor configuration", e))?;
         if let Some((program, args)) = editor.split_first() {
-            let mut command = editor_command(program, args, path)?;
-            command.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn()?;
-            return Ok(());
+            return spawn_editor(program, args, path);
         }
     }
     open_system(path)
+}
+
+fn spawn_editor(program: &str, args: &[String], path: &Path) -> io::Result<()> {
+    if !crate::config::available(program) {
+        return Err(io::Error::new(io::ErrorKind::NotFound, "Configured editor not found. Check Set / Editor or use Alt+Enter"));
+    }
+    let mut command = editor_command(program, args, path)
+        .map_err(|e| open_error("Cannot prepare editor or terminal", e))?;
+    command.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null())
+        .spawn().map_err(|e| open_error("Cannot start editor or terminal", e))?;
+    Ok(())
 }
 
 #[cfg(any(target_os = "linux", test))]
@@ -173,12 +193,13 @@ fn editor_command(program: &str, args: &[String], path: &Path) -> io::Result<std
 }
 
 pub fn open_system(path: &Path) -> io::Result<()> {
+    open_metadata(path)?;
     #[cfg(target_os = "linux")]
-    { std::process::Command::new("xdg-open").arg(path).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn()?; Ok(()) }
+    { std::process::Command::new("xdg-open").arg(path).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn().map_err(|e| open_error("Cannot start xdg-open", e))?; Ok(()) }
     #[cfg(target_os = "windows")]
-    { std::process::Command::new("explorer.exe").arg(path).spawn()?; Ok(()) }
+    { std::process::Command::new("explorer.exe").arg(path).spawn().map_err(|e| open_error("Cannot start Explorer", e))?; Ok(()) }
     #[cfg(not(any(target_os = "linux", target_os = "windows")))]
-    { let _ = path; Err(io::Error::other("File opening unsupported")) }
+    { Err(io::Error::other("File opening unsupported")) }
 }
 
 fn system_excluded(path: &Path) -> bool {
@@ -303,6 +324,23 @@ mod tests {
         assert!(terminal_editor("micro"));
         assert!(!terminal_editor("gvim"));
         assert!(!terminal_editor("code"));
+    }
+    #[test]
+    fn opening_reports_missing_path_separately_from_missing_editor() {
+        let root = tempfile::tempdir().unwrap();
+        let missing = root.path().join("missing.txt");
+        for error in [open(&missing).unwrap_err(), open_system(&missing).unwrap_err()] {
+            assert_eq!(error.kind(), io::ErrorKind::NotFound);
+            assert!(error.to_string().starts_with("Selected path unavailable"));
+            assert!(!error.to_string().contains("missing.txt"));
+        }
+        let path = root.path().join("dummy.txt");
+        std::fs::write(&path, "dummy").unwrap();
+        let missing_editor = root.path().join("no-executable");
+        let error = spawn_editor(missing_editor.to_str().unwrap(), &[], &path).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::NotFound);
+        assert!(error.to_string().starts_with("Configured editor not found"));
+        assert!(!error.to_string().contains("no-executable"));
     }
     #[test]
     fn extensionless_text() {

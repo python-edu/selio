@@ -17,7 +17,7 @@ The desktop GUI uses software rendering with X11/Wayland support. Run `selio` fo
 
 For local development, test with `./target/release/selio` (Windows: `.\target\release\selio.exe`). Keep the installed executable separate from development builds.
 
-Run `selio files [DIRECTORY]` to search a directory. On Windows, Files starts in the working directory as on Linux. Click the drive icon at the right of the scope header or press Ctrl+D to open the drive list. Verify the icon in nested directories, during file scanning, at different DPI scales and with long scope paths. Verify switching between C: and another local drive or mapped network drive (e.g. W:), typing a drive letter to filter without changing the prior Files query, selecting a location with that query restored, Escape restoring the prior root and query, and GUI errors for an inaccessible assigned drive. Check that opening and copying paths work on the selected drive. On Linux, verify that Files still starts in the working directory and Alt+Up still navigates to the parent. On both platforms verify that exclusions are enabled by default and after factory reset in a disposable configuration. Add site-packages to the exclusions, check the enabled/disabled footer (no menu option count; matching names counted on the current list) and verify that Use exclusions = Yes removes matching directory subtrees on a new Files scan while No permits them.
+Run `selio files [DIRECTORY]` to search a directory. On Windows, Files starts in the working directory as on Linux. Click the current path in the scope header or press Ctrl+D to open the location list. Verify header clicks in nested directories, during file scanning, at different DPI scales and with long scope paths; the F1 hint and search field must not open the list. Verify switching between C: and another local drive or mapped network drive (e.g. W:), typing a drive letter to filter without changing the prior Files query, selecting a location with that query restored, Escape restoring the prior root and query in either invocation mode, and GUI errors for an inaccessible assigned drive. Check that opening and copying paths work on the selected drive. On Linux, verify that Files still starts in the working directory and Alt+Up still navigates to the parent. On both platforms verify that exclusions are enabled by default and after factory reset in a disposable configuration. Add site-packages to the exclusions, check the enabled/disabled footer (no menu option count; matching names counted on the current list) and verify that Use exclusions = Yes removes matching directory subtrees on a new Files scan while No permits them.
 
 ## Developer shortcuts (optional)
 
@@ -55,7 +55,7 @@ For source installation, use the commands below. Ready-built packages and public
 sh install.sh --password-edit  # or sh install.sh for read-only passwords
 ```
 
-Installs a separate executable in `~/.local/bin/selio` (replacing the old development symlink if present) and a desktop menu entry. Ensure `~/.local/bin` is on the desktop session and shell PATH. For Alt+P, configure your desktop/window manager as described in README.md. Run `sh uninstall.sh` to remove the installed executable and menu entry. Development builds no longer replace the installed executable; use `./target/release/selio` to test them.
+Installs a separate executable in `~/.local/bin/selio` (replacing the old development symlink if present) and a desktop menu entry. The generated desktop entry uses the absolute installed executable path, so XDG application menus do not require `~/.local/bin` in the session PATH. Bare command-name launchers (for example Rofi run mode) and shell invocation by name still require that directory in their PATH; application launchers such as Rofi drun use the desktop entry. For Alt+P, configure your desktop/window manager as described in README.md. Run `sh uninstall.sh` to remove the installed executable and menu entry. Development builds no longer replace the installed executable; use `./target/release/selio` to test them.
 
 ### Windows
 
@@ -73,7 +73,7 @@ On Windows verify differently-cased directory exclusion names, Ctrl+V and ordina
 
 Build with `cargo build --release --features password-edit` to enable the separate Manage passwords menu. The default build retains search and copy only. Management reads and saves one selected field under `group/subject/field`. The root TOML array `password_fields` supplies the suggested names and order. Other path depths remain available in ordinary search.
 
-Run `cargo test` and `cargo test --features password-edit`. For manual checks use isolated disposable Pass and Gopass stores with test keys. Verify the selected backend and store first, especially when using auto. In each disposable store verify ordinary Delete edits the query, Ctrl+Delete and footer click show the full selected identifier, Esc cancels, Enter confirms once, the query survives and neighboring entries remain. Test a legacy identifier and one file with a same-name subdirectory if supported. Check that the read-only build offers no deletion action and that a failed or stale deletion does not leave a usable stale result list. Do not expect historical Git versions to be erased.
+Run `cargo test` and `cargo test --features password-edit`. For manual checks use isolated disposable Pass and Gopass stores with test keys. Verify the selected backend and store first, especially when using auto. In each disposable store verify ordinary Delete edits the query, Ctrl+D and footer click show the full selected identifier, Esc cancels, Enter confirms once, the query survives and neighboring entries remain. Test a legacy identifier and one file with a same-name subdirectory if supported. Check that the read-only build offers no deletion action and that a failed or stale deletion does not leave a usable stale result list. Do not expect historical Git versions to be erased.
 
 1. Check that the default build still searches and copies, without Manage passwords.
 2. Cancel a new path and reject an empty save. Check that neither creates files.
@@ -126,3 +126,70 @@ Check Passwords and CLI with dummy identifiers, both feature variants, and
 verify Set changes to root keys preserve an explicit [search] table.
 Measure responsiveness and memory on large Linux and Windows trees before
 claiming performance parity.
+
+Verify directly launched `selio files` and `selio pass` (including Alt+F and
+Alt+P) exit on Esc from the root picker and do not show the main menu. In
+the location list, help, pending copy or delete confirmation, Esc first
+cancels that view/action without quitting. Hold Esc in the location list
+and ensure the subsequent key repeats do not close Files. Run `selio` without arguments, enter Files or Passwords, and verify Esc
+returns to the main menu; Escape in Files / Locations restores the previous
+scope and query. Ctrl+Q always exits unless an existing write guard applies.
+
+For file opening use disposable text files: verify an existing configured
+editor, a missing editor executable (clear GUI error, then Alt+Enter to
+use the system opener), and a selected path removed after discovery. Do
+not read or log file contents during diagnosis.
+
+
+### Context shortcuts verification
+
+Use both feature variants. In Files Ctrl+D opens locations, Esc restores
+the scope/query (including direct mode), and Ctrl+C copies selected query
+text or the full path if no text is selected. In Passwords Ctrl+D opens
+confirmation only in the password-edit variant; Esc cancels and ordinary
+Delete edits the query. Verify Ctrl+Delete is no longer the default.
+Use only a disposable password store. Hold Enter, Esc, F1 and Ctrl+D and
+check no repeated activation of another view; extra modifiers must not
+trigger an action. Open F1 in Files, locations, Passwords, settings,
+manual editor, field, generator, deletion and update dialogs; keyboard
+and pointer actions cannot reach the hidden view. Scroll help at minimum
+window size. Verify guarded quit and update cancellation without publishing
+or changing the update source.
+Override locations and delete to Alt+D in TOML and restart; test both
+contexts independently, including labels and clickable deletion footer.
+Create a same-context collision or a reserved key, restart and verify
+defaults and warning; restore all defaults and verify reset. Check both
+variants and ordinary Set changes preserve explicit [shortcuts] tables.
+
+
+### Applications verification
+
+Linux: check `command -v gio` (Debian: libglib2.0-bin). With both feature
+variants, open the main menu and direct `selio apps` from terminal and
+application menu/hotkey. Verify visible apps, localized name search,
+Smart and exact modes, duplicate names, hidden entries, user overrides,
+Flatpak/Snap exports if installed, no results and Escape/F1 behavior.
+Launch known benign GUI apps (e.g. browser or text editor) by Enter and
+click; verify the picker closes after the system accepts the launch.
+Test a terminal launcher if the installed terminal supports it.
+For failure testing use a disposable desktop entry with an absent Exec
+program (do not launch arbitrary or untrusted desktop files); verify
+the picker stays open with an error. Reopen after adding/removing entries.
+Windows: verify user and common Start Menu shortcuts, nested groups,
+duplicate names, and a broken disposable .lnk. Windows Store-only apps
+without .lnk entries are not in the first implementation. Run both locked
+test suites and installer tests; retain existing Files/Passwords checks.
+
+
+### Windows (running-window picker) verification
+
+On X11/i3 and Windows, open at least two applications and multiple windows
+of one application. Invoke selio windows, verify a searchable list of
+individual windows, no own picker or desktop/dock entries, and Enter
+activates the selected existing window (including another workspace or
+minimized window). Close one listed window externally and verify selecting
+it does not launch a new process or silently close on failure. Tab and
+header switching should preserve the query and refresh discovery. Test Esc
+from a direct invocation and via the main menu, F1 and held Tab. Verify
+the unsupported capability message on Wayland. Run both locked test suites;
+keep existing Rofi bindings until manual switching verification succeeds.

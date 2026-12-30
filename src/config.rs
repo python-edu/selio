@@ -36,9 +36,16 @@ fn exclusion_template(text: &str) -> io::Result<String> {
         result.push_str("\n# Update distribution base URL (manual check only).\n# update_source = \"http://software.lan/selio\"\n");
     }
     if !doc.contains_key("search") && !result.lines().any(|l| l.trim() == "# [search]") {
-        result.push_str("\n# Files and Passwords search (restart the mode after editing).\n# [search]\n# mode = \"smart\" # smart, exact, prefix, substring, terms, fuzzy, regex, typo\n# case = \"adaptive\" # adaptive, insensitive, sensitive, smart\n");
+        result.push_str("\n# Files, Passwords, Applications and Windows search (restart the mode after editing).\n# [search]\n# mode = \"smart\" # smart, exact, prefix, substring, terms, fuzzy, regex, typo\n# case = \"adaptive\" # adaptive, insensitive, sensitive, smart\n");
+    }
+    if !doc.contains_key("shortcuts") && !result.lines().any(|l| l.trim() == "# [shortcuts.files]") {
+        result.push_str("\n# Context-specific keyboard shortcuts (restart Selio after editing).\n# [shortcuts.files]\n# locations = \"Ctrl+D\"\n# parent = \"Alt+Up\"\n# open_system = \"Alt+Enter\"\n# copy_path = \"Ctrl+C\"\n# [shortcuts.passwords]\n# delete = \"Ctrl+D\"\n# [shortcuts.password_editor]\n# generate = \"Ctrl+G\"\n# [shortcuts.notes]\n# save = \"Ctrl+S\"\n");
     }
     Ok(result)
+}
+/// GUI-only shortcut overrides. The GUI validates bindings against its contexts.
+pub fn shortcut_config() -> io::Result<Option<toml_edit::Item>> {
+    Ok(parse(&read()?)?.get("shortcuts").cloned())
 }
 pub fn search_settings(profile: crate::search::Profile) -> io::Result<crate::search::Settings> {
     crate::search::settings(&read()?, profile)
@@ -323,6 +330,17 @@ mod tests {
         let text = update_editor(&text, &["ed".into()]).unwrap();
         assert_eq!(parse(&text).unwrap().get("editor").unwrap().as_array().unwrap().len(), 1);
         assert_eq!(crate::search::settings(&text, crate::search::Profile::Files).unwrap().mode, crate::search::Mode::Fuzzy);
+    }
+    #[test]
+    fn shortcut_tables_survive_root_config_changes() {
+        let text = "[shortcuts.files]\nlocations = 'Alt+D'\n[shortcuts.passwords]\ndelete = 'Alt+D'\n";
+        let text = update_exclusion_setting(text, "hidden_files", "# hidden_files = false", "hidden_files = true").unwrap();
+        let text = update_editor(&text, &["ed".into()]).unwrap();
+        let doc = parse(&text).unwrap();
+        assert_eq!(doc["shortcuts"]["files"]["locations"].as_str(), Some("Alt+D"));
+        assert_eq!(doc["shortcuts"]["passwords"]["delete"].as_str(), Some("Alt+D"));
+        assert_eq!(doc["hidden_files"].as_bool(), Some(true));
+        assert!(parse(&exclusion_template(TEMPLATE).unwrap()).unwrap().get("shortcuts").is_none());
     }
     #[test]
     fn editor_slot_and_reset() {

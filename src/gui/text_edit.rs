@@ -209,8 +209,7 @@ impl TextEdit {
 
     pub fn key(&mut self, event: &KeyEvent, modifiers: ModifiersState, input: Input, secret: bool) -> Result<Effect, &'static str> {
         if modifiers.super_key() { return Ok(Effect::Ignored); }
-        let ctrl = |s: &str| modifiers == ModifiersState::CONTROL
-            && matches!(&event.logical_key, Key::Character(c) if c.eq_ignore_ascii_case(s));
+        let ctrl = |s: &str| super::shortcuts::ctrl(&event.logical_key, modifiers, s);
         if ctrl("a") { self.select_all(); return Ok(Effect::Handled); }
         if ctrl("c") || ctrl("x") {
             return self.copy_selection(ctrl("x"), event.repeat, |text| {

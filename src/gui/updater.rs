@@ -47,6 +47,14 @@ impl Updater {
         }
     }
 
+    pub(super) fn help_lines(&self) -> Vec<(String, &'static str)> {
+        let mut rows = Vec::new();
+        if let Some(action) = self.action() { rows.push(("Enter".into(), if action == "Enter: Download" { "Download and verify" } else { "Confirm installation" })); }
+        if self.back_hint().is_some() { rows.push(("Esc".into(), if self.cancellable() { "Cancel operation" } else { "Return" })); }
+        if self.busy() && !self.cancellable() { rows.push(("—".into(), "Installing; cannot interrupt")); }
+        rows
+    }
+
     pub(super) fn draw(&self, buf: &mut [u32], w: usize, h: usize, font: &ScaledFont) {
         let px = |n: f32| (n * font.scale).round() as usize;
         render::header_text(buf,w,h,font,px(20.0),"Set / Update",0xc5ad78);
@@ -178,7 +186,7 @@ impl Picker {
     }
 
     pub(super) fn update_key(&mut self, event: &KeyEvent, el: &ActiveEventLoop) {
-        if self.modifiers == winit::keyboard::ModifiersState::CONTROL && matches!(&event.logical_key, Key::Character(c) if c.eq_ignore_ascii_case("q")) {
+        if super::shortcuts::ctrl(&event.logical_key, self.modifiers, "q") {
             if self.updater.as_ref().is_some_and(Updater::busy) { self.close_update(); } else { el.exit(); }
         } else if self.modifiers.is_empty() && event.logical_key == Key::Named(NamedKey::Escape) {
             self.close_update();

@@ -10,13 +10,19 @@ The desktop launcher supports Linux and Windows. Android is planned.
 
 See REQUIREMENTS.md, ARCHITECTURE.md, BUILD.md and PROJECT_STATUS.md.
 
-The main menu preserves the order Passwords, Files, Manage passwords (when enabled), Set, even when filtered. Set uses a muted red label.
+The main menu preserves the order Passwords, Files, Applications, Windows, Manage passwords (when enabled), Set, even when filtered. Set uses a muted red label. Run `selio` without arguments to access all modes. Direct graphical invocation (`selio files [DIRECTORY]`, `selio pass`, `selio apps` or `selio windows`, including their configured global shortcuts) stays in that mode: Esc quits from its root picker, but first cancels temporary views (the location list, help, a confirmation or a pending copy). Ctrl+Q quits from any view. Submitted password writes/deletions cannot be interrupted. When started from the main menu, Esc retains its usual back/cancel behavior.
 
 ### Developer workflow
 
 Optional `just` tasks provide the same commands on Linux and Windows for patches, tests, installation and publication. See [BUILD.md](BUILD.md#developer-shortcuts-optional) and [RELEASE.md](RELEASE.md#optional-just-shortcuts). End users do not need Just.
 
 ### Installation and global shortcuts
+
+On Linux the installer registers Selio as an XDG desktop application using
+the full installed executable path. Application menus (including Rofi
+`drun`) can start Selio even when the desktop session's PATH lacks
+`~/.local/bin`. Command-name launchers (Rofi `run`) use their own PATH.
+The installer does not change window-manager or shell configuration.
 
 See [RELEASE.md](RELEASE.md) for installing prebuilt binaries over SSH and [BUILD.md](BUILD.md) for building from source.
 
@@ -44,13 +50,91 @@ All editable text inputs (search, settings, password values, notes and generator
 - Up/Down still navigate search results. In multiline notes they move between lines; Ctrl+Home/End move to the start/end of the document.
 - In Files, Ctrl+C with no text selection retains its original action: copy the selected result's full path and close. Ctrl+D continues to choose a location on both desktops.
 
+### Context-specific shortcuts
+
+Ctrl+D chooses a location in Files and opens a separate delete confirmation in
+Passwords (password-edit builds only). F1 shows the active context, including
+dialogs and editors; use Up/Down to scroll and F1 or Esc to close help.
+Shared text-editing keys, navigation, quit and confirmation keys are fixed.
+
+Optional overrides in config.toml (restart Selio after editing):
+
+```toml
+[shortcuts.files]
+locations = "Ctrl+D"
+parent = "Alt+Up"
+open_system = "Alt+Enter"
+copy_path = "Ctrl+C"
+
+[shortcuts.passwords]
+delete = "Ctrl+D"
+
+[shortcuts.password_editor]
+generate = "Ctrl+G"
+
+[shortcuts.notes]
+save = "Ctrl+S"
+```
+
+Omit any default assignment. Use Ctrl or Alt with a single ASCII letter,
+Enter, Up, Down, Left, Right or Delete. Ctrl+A/C/X/V/Q and the OS launcher
+keys Alt+F/P are reserved (Ctrl+C is permitted only for Files copy_path,
+after text-selection copying). The same key may be used in different
+contexts; duplicates within one context, unknown settings or invalid keys
+cause the entire shortcut map to use defaults with a warning in F1.
+Restore all defaults resets the map. System-wide hotkeys are not changed.
+
 Copies/cuts from password management values and generator inputs use the secret clipboard owner (45-second expiry if unchanged), including when a password is masked. Copying is explicit; clipboard history outside Selio remains outside its control.
 
 Choose Set → Editor → Enter manually. Ctrl+V pastes a single-line command or a copied executable path (including Windows backslashes and spaces). Tab fills a matching path; for multiple matches, Tab and Shift+Tab cycle through them, even with no typed filename after a directory separator. Press Enter on a directory to open its completion list, or type the next separator and use Tab. A unique directory already includes its trailing separator, so Tab can immediately continue inside it. Complete the executable path before adding arguments. Use double quotes around paths followed by arguments. Enter saves an executable command; Escape cancels.
 
+### Applications
+
+Open Applications from the main menu or run `selio apps` to open it directly.
+Search by the displayed application name (Smart by default); Enter or a click
+launches the selected installed entry. Selio closes after the system accepts
+the launch. Escape returns to the main menu or closes a directly invoked
+picker; F1 describes the current context. An already requested launch is
+not cancelled by quitting the picker. If the launcher reports an error, the
+picker remains open.
+
+Linux discovers XDG desktop entries, including standard Flatpak and Snap
+export directories. User entries take precedence over system entries with
+the same desktop-file ID; hidden, restricted or unavailable entries are not
+listed. Names use the session locale. GIO (`gio launch`, Debian package
+`libglib2.0-bin`) launches the exact desktop file; a missing GIO helper is
+reported, not replaced with a shell. This does not depend on Rofi, i3, X11
+or Wayland specifically. On a minimal installation GIO must be present
+to launch Applications (other modes do not require it).
+
+Windows discovers user and common Start Menu Programs `.lnk` files
+and invokes the exact shortcut via the Windows shell. Packaged apps
+without Start Menu shortcut files, arbitrary PATH commands and window
+switching are outside this first implementation. No OS hotkey is changed
+automatically; after testing on i3, use the existing Rofi launcher binding
+with `/home/YOUR_USER/.local/bin/selio apps` (adapt to your own installation path).
+
+### Running windows
+
+Open Windows from the main menu or run `selio windows`. In Applications
+or Windows, Tab or a click on the other header label switches between
+installed applications and running windows, preserving the search query.
+Enter launches an installed app or activates the selected existing window.
+Escape closes a direct invocation or returns to the main menu. F1 shows
+the current actions. The window list is refreshed when entering the mode;
+if activation fails (including an already closed window), Selio remains open.
+
+Linux X11 uses the EWMH client list and activation protocol, including i3
+and other compatible window managers. Windows uses native top-level
+window enumeration and foreground activation, which the OS may refuse.
+Native Wayland window switching is not implemented; Selio reports that
+capability as unavailable rather than showing a misleading Xwayland-only
+list. No window titles are logged or stored. Rofi bindings are deliberately
+retained until native window switching has been manually verified.
+
 ### Search modes
 
-Files and Passwords (including `selio pass search QUERY`) use Rust Common Smart
+Files, Passwords (including `selio pass search QUERY`), Applications and Windows use Rust Common Smart
 search by default. It handles literal, multiple-term, fuzzy and typo-tolerant
 queries, with matching highlights and context-specific ranking. File discovery,
 password providers and security boundaries are unchanged.
@@ -82,7 +166,9 @@ or confirmation behavior.
 
 ### File search
 
-Files starts in the working directory on both platforms. Click the drive icon in the top-right corner of Files (or press Ctrl+D) from any directory to list assigned drive letters (Windows), including mapped network drives, or root, home and mounted storage (Linux). Select a location with Enter or a click; the original file search query is applied to the new scope. Typing in the location list only filters locations. Escape restores the previous scope and query. Alt+Up navigates to the parent directory as before. Returning to Files within the same session restores the previous scope.
+Files starts in the working directory on both platforms. Click the current path in the Files header (or press Ctrl+D) from any directory to list assigned drive letters (Windows), including mapped network drives, or root, home and mounted storage (Linux). Select a location with Enter or a click; the original file search query is applied to the new scope. Typing in the location list only filters locations. Escape in the location list restores the previous scope and query in either invocation mode. Escape in Files itself returns to the main menu or quits if Files was launched directly. Alt+Up navigates to the parent directory as before. Returning to Files within the same session restores the previous scope.
+
+Enter opens a text file with the configured editor; Alt+Enter uses the system association instead. If opening fails, Selio distinguishes an unavailable selected path, a missing configured editor and a failure to start an editor/terminal or system opener. A missing editor does not silently change the configuration. Verify Set / Editor or use Alt+Enter.
 
 Directory exclusions are enabled by default, including after factory reset. Add exact directory names (not paths) in Set → Excluded directories. Set → Use exclusions → No explicitly disables filtering (saved as `use_exclusions = false`); Yes enables it again. Existing configurations without an active value use the new default, while an explicit false is preserved. Hidden directory filtering is independent. Enabled exclusions skip matching directory names and their entire subtrees at every scanned level (case-insensitive on Windows, case-sensitive on Linux). The exclusions menu and current list display whether filtering is enabled. Menu and input footers show actions or relevant status, not option counts; actual data lists show matching result counts. Re-enter Files to start a new scan with the changed configuration.
 
@@ -96,7 +182,7 @@ Selio copies decrypted values through its native clipboard module.
 
 ### Delete a password entry
 
-In the `password-edit` build, select an existing entry in Passwords and press Ctrl+Delete (or click the footer hint). The confirmation shows the full identifier. Enter or the delete action removes only that entry; Esc or cancel leaves it unchanged. The search query is preserved and the list is refreshed from the same manager. Ordinary Delete still edits the search text. Deletion works for existing paths of any depth; ambiguous paths are refused. Pass/Gopass perform the deletion without decrypting the value, and earlier revisions may remain in Git. The read-only build has no deletion action.
+In the `password-edit` build, select an existing entry in Passwords and press Ctrl+D (or click the footer hint). The confirmation shows the full identifier. Enter or the delete action removes only that entry; Esc or cancel leaves it unchanged. The search query is preserved and the list is refreshed from the same manager. Ordinary Delete still edits the search text. Deletion works for existing paths of any depth; ambiguous paths are refused. Pass/Gopass perform the deletion without decrypting the value, and earlier revisions may remain in Git. The read-only build has no deletion action.
 
 ### Manage passwords
 

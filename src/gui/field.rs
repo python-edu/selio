@@ -1,6 +1,6 @@
 //! Keep decrypted values separate from the picker's query and result cache.
 use super::render::{ScaledFont, header_text, text, text_width};
-use super::{Picker, Key, NamedKey, ModifiersState, text_edit::{TextEdit, Input, Area, Pointer}};
+use super::{Picker, NamedKey, shortcuts::{self, Action, Context, Bindings}, text_edit::{TextEdit, Input, Area, Pointer}};
 use selio::pass::Manager;
 use std::{io, sync::{Arc, atomic::{AtomicBool, Ordering}}, thread::{self, JoinHandle}};
 use winit::event::KeyEvent;
@@ -52,6 +52,27 @@ impl Field {
         self.id.rsplit('/').next().is_some_and(|s| s.eq_ignore_ascii_case("password"))
     }
     fn notes(&self) -> bool { self.id.ends_with("/notes") }
+    pub(super) fn help_lines(&self, bindings: &Bindings) -> Vec<(String, &'static str)> {
+        let row = |key: &str, description: &'static str| (key.to_owned(), description);
+        if self.generator.is_some() {
+            let mut rows = vec![row("Tab / Shift+Tab", "Move between controls"), row("Space", "Toggle checkbox"), row("Enter", "Generate into password field"), row("Esc", "Cancel generator")];
+            rows.extend(super::view::text_help(false));
+            return rows;
+        }
+        match self.state {
+            State::Reading(..) | State::Failed => return vec![row("Esc", "Cancel / return")],
+            State::Saving(_) => return vec![row("—", "Saving; cannot interrupt")],
+            State::Confirm => return vec![row("Enter", "Confirm overwrite"), row("Esc", "Continue editing")],
+            State::Editing => {}
+        }
+        let mut rows = if self.notes() {
+            vec![row("Enter", "Insert line break"), (bindings.label(Action::SaveNotes), "Save notes")]
+        } else { vec![row("Enter", "Save value")] };
+        if self.password() { rows.push((bindings.label(Action::Generate), "Open password generator")); }
+        rows.push(row("Esc", "Cancel editing"));
+        rows.extend(super::view::text_help(self.notes()));
+        rows
+    }
     pub(super) fn busy(&self) -> bool { matches!(self.state, State::Reading(..) | State::Saving(_)) }
     pub(super) fn saving(&self) -> bool { matches!(self.state, State::Saving(_)) }
 
@@ -107,7 +128,7 @@ impl Picker {
         if field.saving() { return; }
         if let Some(generator) = &mut field.generator {
             self.error.clear();
-            if event.logical_key == Key::Named(NamedKey::Escape) && !event.repeat {
+            if shortcuts::plain(event, self.modifiers, NamedKey::Escape) && !event.repeat {
                 field.generator = None;
             } else {
                 match generator.key(event, self.modifiers) {
@@ -121,7 +142,7 @@ impl Picker {
             }
             return;
         }
-        if event.logical_key == Key::Named(NamedKey::Escape) && !event.repeat {
+        if shortcuts::plain(event, self.modifiers, NamedKey::Escape) && !event.repeat {
             self.error.clear();
             if matches!(field.state, State::Confirm) { field.state = State::Editing; }
             else { self.field = None; }
@@ -129,11 +150,11 @@ impl Picker {
         }
         if !matches!(field.state, State::Editing | State::Confirm) { return; }
         self.error.clear();
-        let ctrl = |s: &str| self.modifiers == ModifiersState::CONTROL
-            && matches!(&event.logical_key, Key::Character(c) if c.eq_ignore_ascii_case(s));
-        let enter = event.logical_key == Key::Named(NamedKey::Enter) && self.modifiers.is_empty();
+        let context = if field.password() { Some(Context::PasswordEditor) } else if field.notes() { Some(Context::Notes) } else { None };
+        let action = context.and_then(|scope| self.shortcuts.action(scope, &event.logical_key, self.modifiers));
+        let enter = shortcuts::plain(event, self.modifiers, NamedKey::Enter);
         let confirming = matches!(field.state, State::Confirm);
-        if !confirming && field.password() && ctrl("g") && !event.repeat {
+        if !confirming && action == Some(Action::Generate) && !event.repeat {
             field.value.stop_drag();
             match selio::config::generator() {
                 Ok(options) => field.generator = Some(super::generator::Generator::new(options)),
@@ -141,7 +162,7 @@ impl Picker {
             }
             return;
         }
-        if (enter && (confirming || !field.notes())) || (!confirming && field.notes() && ctrl("s")) {
+        if (enter && (confirming || !field.notes())) || (!confirming && action == Some(Action::SaveNotes)) {
             if event.repeat { return; }
             if field.value.is_empty() { self.error = "Enter a value".into(); return; }
             field.value.stop_drag();
@@ -202,13 +223,13 @@ impl Picker {
 }
 
 impl Field {
-    pub(super) fn draw(&mut self, buf: &mut [u32], w: usize, h: usize, font: &ScaledFont, error: &str, focused: bool) {
+    pub(super) fn draw(&mut self, buf: &mut [u32], w: usize, h: usize, font: &ScaledFont, error: &str, focused: bool, bindings: &Bindings) {
         if let Some(generator) = &mut self.generator { generator.draw(buf, w, h, font, error, focused); return; }
         let px = |n: usize| (n as f32 * font.scale).round() as usize;
         let label = if self.password() { "Password" } else { self.id.rsplit('/').next().unwrap_or_default() };
-        let hint = if self.password() { "Ctrl+G" } else if self.notes() { "Ctrl+S" } else { "" };
+        let hint = if self.password() { bindings.label(Action::Generate) } else if self.notes() { bindings.label(Action::SaveNotes) } else { String::new() };
         header_text(buf, w, h, font, px(20), label, 0xc5ad78);
-        text(buf, w, h, font, w.saturating_sub(px(20) + text_width(font, hint)), px(31), hint, 0xaaaaaa);
+        text(buf, w, h, font, w.saturating_sub(px(20) + text_width(font, &hint)), px(31), &hint, 0xaaaaaa);
         let area = self.area(w,h,font);
         let bottom = px(60) + area.rows * area.row_height;
         let status = match self.state {

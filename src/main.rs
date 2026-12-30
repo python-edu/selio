@@ -23,7 +23,7 @@ fn run() -> io::Result<()> {
     if foreground { args.remove(0); }
     let graphical = match args.as_slice() {
         [] => true,
-        [mode] => mode == "pass" || mode == "files",
+        [mode] => matches!(mode.as_str(), "pass" | "files" | "apps" | "windows"),
         [mode, _] => mode == "files",
         _ => false,
     };
@@ -54,6 +54,8 @@ fn run() -> io::Result<()> {
         [flag, status, version] if flag == "--update-result" && foreground => gui::open_update_result(status, version)?,
         [] => gui::open(false, None)?,
         [mode] if mode == "pass" => gui::open(true, None)?,
+        [mode] if mode == "apps" => gui::open_applications()?,
+        [mode] if mode == "windows" => gui::open_windows()?,
         [mode] if mode == "files" => gui::open(false, Some(env::current_dir()?))?,
         [mode, root] if mode == "files" => gui::open(false, Some(std::fs::canonicalize(root)?))?,
         [mode, action] if mode == "pass" && action == "list" => {
@@ -78,7 +80,7 @@ fn run() -> io::Result<()> {
         [mode, action, entry] if mode == "pass" && action == "copy" => {
             selio::pass::Manager::selected()?.copy(entry)?;
         }
-        _ => return Err(io::Error::new(io::ErrorKind::InvalidInput, "Usage: selio | selio files [DIRECTORY] | selio pass | selio pass list | selio pass search QUERY | selio pass copy ENTRY")),
+        _ => return Err(io::Error::new(io::ErrorKind::InvalidInput, "Usage: selio | selio apps | selio windows | selio files [DIRECTORY] | selio pass | selio pass list | selio pass search QUERY | selio pass copy ENTRY")),
     }
     Ok(())
 }

@@ -1,11 +1,11 @@
-//! Shared search policy for Files and Passwords. Control lists stay literal.
+//! Shared search policy for Files, Passwords, Applications and Windows. Control lists stay literal.
 pub use rust_common_search::{CandidateCorpus, Mode, Profile, Query, Settings};
 use std::io;
 
 /// Read the common TOML section with context-specific defaults.
 pub fn settings(text: &str, profile: Profile) -> io::Result<Settings> {
     let mut defaults = Settings::preset(profile);
-    // Keep password identifiers broadly accessible; Files retains its 1000-row cap.
+    // Keep selector lists broadly accessible; Files retains its 1000-row cap.
     if profile == Profile::Selector { defaults.limit = Settings::MAX_LIMIT; }
     Settings::from_toml(text, defaults).map_err(|_| io::Error::other("Invalid [search] configuration"))
 }

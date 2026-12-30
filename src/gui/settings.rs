@@ -59,7 +59,7 @@ impl Picker {
         if page == RestoreDefaults {
             if entry == "Confirm restore all defaults" {
                 match selio::config::restore_all_defaults() {
-                    Ok(()) => { self.settings_page(Root); self.error = "Defaults restored".into(); },
+                    Ok(()) => { self.shortcuts = Default::default(); self.shortcut_warning = false; self.settings_page(Root); self.error = "Defaults restored".into(); },
                     Err(e) => self.error = crate::diagnostic::message("Operation failed", &e),
                 }
             } else { self.settings_page(Root); }

@@ -101,3 +101,71 @@ keep their prior matcher. Files use shared ranking during discovery, then a
 prepared corpus; generation cancellation and matching highlights are integrated.
 Added mode, configuration and incremental-search regressions. Native tests,
 build and performance comparison remain pending; no binary release changes.
+
+## Files header and direct-mode Escape (pending native verification)
+
+The path header replaces the drive icon; Ctrl+D remains unchanged. Direct
+Files/Passwords sessions close with Escape through the existing guarded quit
+path; main-menu sessions keep back/cancel navigation. Geometry and shortcut
+regression tests added. Native checks remain pending.
+
+## Direct-mode cancellation correction and file-open diagnostics
+
+Previous header patch: Legion passed 55 default and 73 password-edit tests,
+installer smoke test, release build and installation. Manual testing found
+that Esc in the location list quit a direct Files session rather than
+restoring its scope. Restrict the direct-mode quit to its root picker,
+preserve cancellation of temporary views and ignore repeated Esc events.
+File-opening NotFound was reported from Files; underlying local cause not
+yet verified. Distinguish missing selected path, configured editor, terminal
+and system opener startup errors in the GUI without logging path details.
+Native verification of this correction remains pending.
+
+## Linux desktop menu registration (pending native verification)
+
+The Legion report confirmed the installed executable opens successfully,
+but the i3 session PATH lacks ~/.local/bin. Generate the XDG desktop entry
+with a quoted absolute Exec path for the per-user executable, for source
+and binary installation. No window-manager or shell configuration changes.
+The binary installer fixture now covers a home path containing spaces and
+validates the generated desktop entry when desktop-file-validate is present.
+Rofi run mode remains PATH-based; drun uses XDG desktop entries.
+
+
+## Contextual keyboard bindings
+
+The user confirmed the desktop entry launches Selio and that file opening
+now works after the external editor issue was resolved separately. The
+editor-resolution patch was not applied. The user approved context-scoped
+Ctrl+D for Files / Locations and Passwords / confirmed deletion. Defaults,
+partial TOML overrides, exact-modifier handling, help overlays and tests
+are updated; neither global hotkeys nor the trusted LAN update source
+are changed. Native compilation and manual tests remain pending.
+
+
+## Applications picker (native verification pending)
+
+Legion reported the contextual shortcut patch works: 60 default and 78
+password-edit tests passed, Linux installer smoke and release installation
+succeeded. Add a separate Applications mode to the existing main menu
+and direct `selio apps`, with shared Smart search, stable launcher identity
+and cancellable discovery. Linux uses XDG entries and GIO; Windows uses
+Start Menu shortcuts and the Shell API. Coverage of packaged Windows apps
+without shortcut files, PATH commands, window switching and replacement
+of the user's Rofi binding is deferred. Both feature variants and both
+platforms require local verification. Existing updater and OS bindings
+are unchanged.
+
+Legion: compilation succeeded and 36 of 37 library tests passed. The visibility fixture exposed conflicting OnlyShowIn/NotShowIn metadata. Prefer the denial for the same desktop while retaining XDG_CURRENT_DESKTOP order for valid entries. The test stopped installation; rerun both test suites and install after the correction.
+
+
+## Running-window mode and planned i3 migration
+
+The user reported Applications works after the visibility correction.
+The active i3 config includes a separate Rofi bindings file with Mod+d
+for drun and Mod+a for window switching. The requested future defaults
+are Mod+a for Applications and Mod+d for Windows, with Alt+a on Windows.
+Do not replace working Rofi bindings until the newly added window mode
+has passed native tests. Add a separate Page, Tab/header switching, X11
+EWMH and Win32 providers. Native Wayland support and installer migration
+are subsequent work.

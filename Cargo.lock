@@ -1389,6 +1389,7 @@ dependencies = [
  "toml_edit 0.22.27",
  "unicode-segmentation",
  "winit",
+ "x11rb",
 ]
 
 [[package]]

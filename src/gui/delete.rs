@@ -5,7 +5,6 @@ use std::{io, thread::{self, JoinHandle}};
 use unicode_segmentation::UnicodeSegmentation;
 use winit::event::KeyEvent;
 
-pub(super) const HINT: &str = "Ctrl+Del: delete";
 const DELETE: &str = "Enter: delete";
 const CANCEL: &str = "Esc: cancel";
 
@@ -61,12 +60,12 @@ fn action_positions(font: &ScaledFont) -> (usize, usize) {
     (x, x + render::text_width(font,DELETE) + px(font,36.0))
 }
 
-pub(super) fn hint_x(w: usize, font: &ScaledFont) -> usize {
-    w.saturating_sub(px(font,24.0) + render::text_width(font,HINT))
+pub(super) fn hint_x(w: usize, font: &ScaledFont, hint: &str) -> usize {
+    w.saturating_sub(px(font,24.0) + render::text_width(font,hint))
 }
 
-pub(super) fn hint_hit(w: usize, h: usize, font: &ScaledFont, mouse: (f64,f64)) -> bool {
-    (hint_x(w,font) as f64..w.saturating_sub(px(font,20.0)) as f64).contains(&mouse.0)
+pub(super) fn hint_hit(w: usize, h: usize, font: &ScaledFont, mouse: (f64,f64), hint: &str) -> bool {
+    (hint_x(w,font,hint) as f64..w.saturating_sub(px(font,20.0)) as f64).contains(&mouse.0)
         && (h.saturating_sub(px(font,34.0)) as f64..h as f64).contains(&mouse.1)
 }
 
@@ -109,6 +108,10 @@ impl Deletion {
 }
 
 impl Picker {
+    pub(super) fn delete_hint_label(&self) -> String {
+        format!("{}: delete", self.shortcuts.label(super::Action::DeletePassword))
+    }
+
     pub(super) fn can_delete(&self) -> bool {
         self.page == Page::Passwords && !self.help && self.manager.is_some() && self.password_list.is_none()
             && self.copy_result.is_none() && self.deletion.is_none() && self.cached.get(self.selected).is_some()

@@ -3,6 +3,8 @@
 pub mod pass;
 pub mod clipboard;
 pub mod files;
+pub mod applications;
+pub mod windows;
 pub mod config;
 #[cfg(feature = "password-edit")]
 pub mod generator;

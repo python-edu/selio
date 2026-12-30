@@ -8,6 +8,12 @@ fn footer_text(page: Page, count: usize, cached: usize, busy: bool, exclusions: 
         Page::Files if busy => format!("{count} results | Scanning... | Esc"),
         Page::Files if count > cached => format!("{count} results (showing {cached}) | Enter | Esc"),
         Page::Files => format!("{count} results | Enter | Esc"),
+        Page::Applications if busy => "Loading applications... | Tab | Esc".into(),
+        Page::Applications if count > cached => format!("{count} applications (showing {cached}) | Tab | Enter | Esc"),
+        Page::Applications => format!("{count} applications | Tab | Enter | Esc"),
+        Page::Windows if busy => "Loading windows... | Tab | Esc".into(),
+        Page::Windows if count > cached => format!("{count} windows (showing {cached}) | Tab | Enter | Esc"),
+        Page::Windows => format!("{count} windows | Tab | Enter | Esc"),
         Page::Passwords if busy => "Loading passwords... | Esc".into(),
         Page::Passwords if count > cached => format!("{count} results (showing {cached}) | Enter | Esc"),
         Page::Passwords => format!("{count} results | Enter | Esc"),
@@ -25,6 +31,91 @@ fn footer_text(page: Page, count: usize, cached: usize, busy: bool, exclusions: 
     }
 }
 
+pub(super) fn text_help(multiline: bool) -> Vec<(String, &'static str)> {
+    let mut rows = vec![
+        ("Backspace / Delete".into(), "Delete text"),
+        ("Left / Right, Home / End".into(), "Move text cursor"),
+        ("Shift / mouse drag".into(), "Select text"),
+        ("Ctrl+A / C / X / V".into(), "Select all / copy / cut / paste"),
+        ("Typing".into(), "Enter text"),
+    ];
+    if multiline {
+        rows.push(("Up / Down".into(), "Move between lines"));
+        rows.push(("Ctrl+Home / End".into(), "Start / end of text"));
+    }
+    rows
+}
+
+impl Picker {
+    pub(super) fn help_hint(&self) -> &'static str {
+        if self.help { "F1: Close help" } else if self.shortcut_warning { "F1: Help (!)" } else { "F1: Help" }
+    }
+
+    fn help_lines(&self) -> Vec<(String, &'static str)> {
+        let row = |key: &str, description: &'static str| (key.to_owned(), description);
+        let mut lines = if let Some(dialog) = &self.updater {
+            dialog.help_lines()
+        } else { self.picker_help_lines() };
+        #[cfg(feature = "password-edit")]
+        if self.updater.is_none() {
+            if let Some(dialog) = &self.deletion {
+                lines = if dialog.running() { vec![row("—", "Deleting; cannot interrupt")] }
+                    else { vec![row("Enter", "Confirm deletion (full entry must be visible)"), row("Esc", "Cancel deletion")] };
+            } else if let Some(field) = &self.field { lines = field.help_lines(&self.shortcuts); }
+        }
+        // Quit is guarded by the active operation and is not a remappable action.
+        lines.push(row("Ctrl+Q", "Quit / cancel when safe"));
+        if self.shortcut_warning { lines.insert(0, row("Configuration", "Invalid shortcuts; defaults used")); }
+        lines
+    }
+
+    fn picker_help_lines(&self) -> Vec<(String, &'static str)> {
+        use super::Action;
+        let row = |key: &str, description: &'static str| (key.to_owned(), description);
+        if self.copy_result.is_some() { return vec![row("Esc", "Cancel password copy")]; }
+        if self.application_launch.is_some() { return vec![row("—", "Waiting for system activation")]; }
+        let mut lines = Vec::new();
+        match self.page {
+            Page::Files => {
+                lines.push(row("Enter", "Open file / enter directory"));
+                for (action, description) in [
+                    (Action::Locations, "Choose location (or click path header)"),
+                    (Action::Parent, "Parent directory"),
+                    (Action::OpenSystem, "Open with system application"),
+                    (Action::CopyPath, "Copy full path and close"),
+                ] {
+                    let mut key = self.shortcuts.label(action);
+                    if action == Action::CopyPath && key == "Ctrl+C" { key.push_str(" (no selection)"); }
+                    lines.push((key, description));
+                }
+                lines.push(row("F / D / L / !", "File / directory / link / broken"));
+            }
+            Page::Passwords => {
+                lines.push(row("Enter", "Copy password and close"));
+                #[cfg(feature = "password-edit")]
+                lines.push((self.shortcuts.label(Action::DeletePassword), "Delete selected entry (confirm)"));
+            }
+            Page::Applications => { lines.push(row("Enter", "Launch application")); lines.push(row("Tab / header", "Switch to running windows")); },
+            Page::Windows => { lines.push(row("Enter", "Activate selected window")); lines.push(row("Tab / header", "Switch to installed applications")); },
+            Page::Drives => lines.push(row("Enter", "Choose location")),
+            Page::Settings(ManualEditor) => {
+                lines.push(row("Tab / Shift+Tab", "Complete executable path"));
+                lines.push(row("Enter", "Open directory / save editor"));
+            }
+            Page::Settings(AddExclusion) => lines.push(row("Enter", "Add exclusion")),
+            Page::Settings(CurrentExclusions) => {}
+            _ => lines.push(row("Enter", "Select / confirm")),
+        }
+        lines.push(row("Esc", if super::direct_escape_quits(self.direct_mode, self.page, false) { "Close picker" } else { "Back / cancel / close" }));
+        if !matches!(self.page, Page::Settings(ManualEditor | AddExclusion)) {
+            lines.push(row("Up / Down", "Select result"));
+            lines.push(row("Mouse wheel", "Move selection"));
+            lines.push(row("Left click", if self.page == Page::Settings(CurrentExclusions) { "Select directory name" } else { "Activate result" }));
+        }
+        lines.extend(text_help(false));
+        lines
+    }
+}
 impl Picker {
     pub(super) fn draw(&mut self) -> Result<(), String> {
         self.adjust();
@@ -34,7 +125,7 @@ impl Picker {
         let px = |n: usize| (n as f64 * scale).round() as usize;
         let (Some(w), Some(h)) = (NonZeroU32::new(size.width), NonZeroU32::new(size.height)) else { return Ok(()); };
         let rows: Vec<String> = self.cached.iter().skip(self.offset).take(self.visible()).cloned().collect();
-        let count = if matches!(self.page, Page::Files | Page::Passwords) { self.count } else { self.cached.len() };
+        let count = if matches!(self.page, Page::Files | Page::Passwords | Page::Applications | Page::Windows) { self.count } else { self.cached.len() };
         let values: std::collections::HashMap<String, String> = if self.page == Page::Settings(Root) {
             let yes_no = |v: io::Result<bool>| v.map(|v| if v { "Yes" } else { "No" }.to_owned()).unwrap_or_else(|_| "Error".into());
             std::collections::HashMap::from([
@@ -58,6 +149,10 @@ impl Picker {
         let busy = self.busy();
         #[cfg(feature = "password-edit")]
         let delete_hint = self.can_delete() && self.error.is_empty();
+        let hint = self.help_hint();
+        let help_lines = self.help.then(|| self.help_lines());
+        #[cfg(feature = "password-edit")]
+        let delete_label = self.delete_hint_label();
         let surface = self.surface.as_mut().ok_or("No surface")?;
         surface.resize(w,h).map_err(|e| e.to_string())?;
         let mut buf = surface.buffer_mut().map_err(|e| e.to_string())?;
@@ -65,6 +160,28 @@ impl Picker {
         buf.fill(0x202124);
         let font = ScaledFont { font: &self.font, scale: scale as f32 };
         let font = &font;
+        let hint_x = super::header_hint_x(w, scale, text_width(font, hint));
+        if let Some(lines) = help_lines {
+            header_text(&mut buf,w,h,font,px(20),"Help",0xc5ad78);
+            text(&mut buf,w,h,font,hint_x,px(31),hint,0xaaaaaa);
+            if h >= px(48) { buf[px(46)*w..px(48)*w].fill(0x494c50); }
+            let column = lines.iter().map(|(key,_)| text_width(font,key)).max().unwrap_or(0) + px(36);
+            let step = px(21).max(1);
+            let capacity = h.saturating_sub(px(80)).checked_div(step).unwrap_or(0).max(1);
+            self.help_offset = self.help_offset.min(lines.len().saturating_sub(capacity));
+            for (i,(key,description)) in lines.iter().skip(self.help_offset).take(capacity).enumerate() {
+                let y = px(52)+i*step;
+                if y+step > h.saturating_sub(px(18)) { break; }
+                if i%2 == 0 { for line in y..(y+step).min(h) { buf[line*w..(line+1)*w].fill(0x292b2e); } }
+                let baseline = y+step.saturating_sub(px(3));
+                text(&mut buf,w,h,font,px(20),baseline,key,0xefc36b);
+                text(&mut buf,w,h,font,column,baseline,description,0xdddddd);
+            }
+            let footer = if lines.len() > capacity { "Up / Down: scroll | F1 / Esc: Close help" } else { "F1 / Esc: Close help" };
+            text(&mut buf,w,h,font,px(20),h.saturating_sub(px(12)),footer,0xaaaaaa);
+            window_border(&mut buf,w,h);
+            return buf.present().map_err(|e| e.to_string());
+        }
         if let Some(dialog) = &self.updater {
             dialog.draw(&mut buf,w,h,font);
             window_border(&mut buf,w,h);
@@ -72,7 +189,7 @@ impl Picker {
         }
         #[cfg(feature = "password-edit")]
         if let Some(field) = &mut self.field {
-            field.draw(&mut buf, w, h, font, &self.error, self.focused);
+            field.draw(&mut buf, w, h, font, &self.error, self.focused, &self.shortcuts);
             window_border(&mut buf,w,h);
             return buf.present().map_err(|e| e.to_string());
         }
@@ -82,87 +199,22 @@ impl Picker {
             window_border(&mut buf,w,h);
             return buf.present().map_err(|e| e.to_string());
         }
-        let drive_button = self.page == Page::Files && !self.help;
-        let hint = if self.help { "F1: Close help" } else { "F1: Help" };
-        let hint_x = w.saturating_sub(text_width(font, hint) + px(if drive_button { 54 } else { 20 }));
-        if self.help {
-            header_text(&mut buf,w,h,font,px(20),"Help",0xc5ad78);
-            text(&mut buf,w,h,font,hint_x,px(31),hint,0xaaaaaa);
-            if h >= px(48) { buf[px(46)*w..px(48)*w].fill(0x494c50); }
-            let mut lines = vec![("Up / Down", "Select result"), ("Backspace / Delete", "Delete text"), ("Left / Right, Home / End", "Move text cursor"), ("Shift / mouse drag", "Select text"), ("Ctrl+A / C / X / V", "Select all / copy / cut / paste"), ("Typing", "Search / enter text"), ("Esc", "Back / close"), ("Ctrl+Q", "Quit Selio"), ("F1", "Toggle help")];
-            if self.page == Page::Files {
-                lines.extend([("Enter", "Open file / enter directory"), ("Alt+Enter", "Open with system application"), ("Alt+Up", "Parent directory"), ("Ctrl+C (no selection)", "Copy full path and close"), ("F / D / L / !", "File / directory / link / broken")]);
-
-                lines.push(("Ctrl+D / drive icon", "Choose location"));
-            } else if self.page == Page::Settings(ManualEditor) {
-                lines.extend([("Tab / Shift+Tab", "Next / previous path"), ("Enter", "Open directory / save editor")]);
-            } else if self.page == Page::Passwords {
-                lines.push(("Enter", "Copy password and close"));
-                #[cfg(feature = "password-edit")]
-                lines.push(("Ctrl+Del", "Delete selected entry (confirm)"));
-            } else if self.page != Page::Settings(CurrentExclusions) {
-                lines.push(("Enter", "Select / confirm"));
-            }
-            lines.extend([("Mouse wheel", "Move selection"), ("Left click", if self.page == Page::Settings(CurrentExclusions) { "Select directory name" } else { "Activate result" })]);
-            let column = lines.iter().map(|(key,_)| text_width(font,key)).max().unwrap_or(0) + px(36);
-            let step = px(24).min(h.saturating_sub(px(72))/lines.len()).max(px(16).max(1));
-            for (i,(key,description)) in lines.iter().enumerate() {
-                let y = px(52)+i*step;
-                if y+step > h.saturating_sub(px(18)) { break; }
-                if i%2 == 0 { for line in y..(y+step).min(h) { buf[line*w..(line+1)*w].fill(0x292b2e); } }
-                let baseline = y+step.saturating_sub(px(3));
-                text(&mut buf,w,h,font,px(20),baseline,key,0xefc36b);
-                text(&mut buf,w,h,font,column,baseline,description,0xdddddd);
-            }
-            text(&mut buf,w,h,font,px(20),h.saturating_sub(px(12)),"F1 / Esc: Close help",0xaaaaaa);
-            window_border(&mut buf,w,h);
-            return buf.present().map_err(|e| e.to_string());
-        }
         let scope = self.file_root.as_ref().map(|p| format!("Scope: {}", p.display())).unwrap_or_default();
         #[cfg(feature = "password-edit")]
         let manage_heading = self.management.heading();
-        let heading = if self.page == Page::Files {&scope} else if self.page == Page::Passwords {"Passwords"} else {match self.page {Page::Drives => "Files / Locations",#[cfg(feature = "password-edit")] Page::Manage => &manage_heading,Page::Settings(Root) =>"Set",Page::Settings(Editor) =>"Set / Editor",Page::Settings(ManualEditor) =>"Set / Editor / Manual",Page::Settings(HiddenFiles) =>"Set / Hidden files",Page::Settings(HiddenDirectories) =>"Set / Hidden directories",Page::Settings(Exclusions) =>"Set / Excluded directories",Page::Settings(AddExclusion) =>"Set / Exclusions / Add",Page::Settings(RemoveExclusion) =>"Set / Exclusions / Remove",Page::Settings(UseExclusions) =>"Set / Use exclusions",Page::Settings(CurrentExclusions) =>"Set / Current exclusions",Page::Settings(PasswordManager) =>"Set / Password manager",Page::Settings(RestoreDefaults) =>"Set / Restore all defaults",_=>"Selio"}};
+        let heading = if self.page == Page::Files {&scope} else if self.page == Page::Passwords {"Passwords"} else if self.page == Page::Applications {"Applications"} else if self.page == Page::Windows {"Windows"} else {match self.page {Page::Drives => "Files / Locations",#[cfg(feature = "password-edit")] Page::Manage => &manage_heading,Page::Settings(Root) =>"Set",Page::Settings(Editor) =>"Set / Editor",Page::Settings(ManualEditor) =>"Set / Editor / Manual",Page::Settings(HiddenFiles) =>"Set / Hidden files",Page::Settings(HiddenDirectories) =>"Set / Hidden directories",Page::Settings(Exclusions) =>"Set / Excluded directories",Page::Settings(AddExclusion) =>"Set / Exclusions / Add",Page::Settings(RemoveExclusion) =>"Set / Exclusions / Remove",Page::Settings(UseExclusions) =>"Set / Use exclusions",Page::Settings(CurrentExclusions) =>"Set / Current exclusions",Page::Settings(PasswordManager) =>"Set / Password manager",Page::Settings(RestoreDefaults) =>"Set / Restore all defaults",_=>"Selio"}};
         let split = if self.page == Page::Files { heading.find(": ").map(|i| i+2) } else { heading.rfind(" / ").map(|i| i+3) };
-        if let Some(i) = split {
+        if matches!(self.page, Page::Applications | Page::Windows) {
+            let (left, second) = super::app_tab_positions(font);
+            header_text(&mut buf,w,h,font,left,"Applications  /  ",if self.page == Page::Applications {0xc5ad78} else {0xa0a4aa});
+            header_text(&mut buf,w,h,font,second,"Windows",if self.page == Page::Windows {0xc5ad78} else {0xa0a4aa});
+        } else if let Some(i) = split {
             header_text(&mut buf,w,h,font,px(20),&heading[..i],0xa0a4aa);
             header_text(&mut buf,w,h,font,px(20)+text_width_at(font,&heading[..i],19.0),&heading[i..],0xc5ad78);
         } else { header_text(&mut buf,w,h,font,px(20),heading,0xc5ad78); }
         for y in 0..px(46).min(h) { buf[y*w+hint_x.saturating_sub(px(8))..(y+1)*w].fill(0x202124); }
         text(&mut buf,w,h,font,hint_x,px(31),hint,0xaaaaaa);
 
-        if drive_button {
-            let (xs, ys) = super::drive_button_bounds(w, scale);
-            // Small anti-aliased drive outline; no filled button background.
-            let outline = [(-7.0, -1.0), (-4.0, -5.0), (4.0, -5.0), (7.0, -1.0),
-                (7.0, 4.0), (6.0, 5.0), (-6.0, 5.0), (-7.0, 4.0), (-7.0, -1.0)];
-            let cx = (xs.start + xs.end) as f64 / 2.0;
-            let cy = (ys.start + ys.end) as f64 / 2.0;
-            for y in ys.clone().take_while(|&y| y < h) {
-                for x in xs.clone() {
-                    let dx = (x as f64 + 0.5 - cx) / scale;
-                    let dy = (y as f64 + 0.5 - cy) / scale;
-                    let distance = |(ax, ay): (f64, f64), (bx, by): (f64, f64)| {
-                        let (vx, vy) = (bx - ax, by - ay);
-                        let t = (((dx - ax)*vx + (dy - ay)*vy) / (vx*vx + vy*vy)).clamp(0.0, 1.0);
-                        (dx - ax - t*vx).hypot(dy - ay - t*vy)
-                    };
-                    let d = outline.windows(2).map(|p| distance(p[0], p[1]))
-                        .fold(distance((-7.0, -1.0), (7.0, -1.0)), f64::min)
-                        .min((dx - 4.0).hypot(dy - 2.0));
-                    let alpha = ((0.65 - d)*scale + 0.5).clamp(0.0, 1.0);
-                    if alpha > 0.0 {
-                        let pixel = &mut buf[y*w+x];
-                        let mut color = 0;
-                        for shift in [0, 8, 16] {
-                            let old = ((*pixel >> shift) & 255) as f64;
-                            let ink = ((0xa0a4aa_u32 >> shift) & 255) as f64;
-                            color |= ((old + (ink - old)*alpha).round() as u32) << shift;
-                        }
-                        *pixel = color;
-                    }
-                }
-            }
-        }
         if h >= px(48) { buf[px(46)*w..px(48)*w].fill(0x494c50); }
         if w > px(40) { for y in px(52)..px(80).min(h) { buf[y*w+px(20)..(y+1)*w-px(20)].fill(0x2b2e33); } }
         let prompt = Self::query_prompt(self.page);
@@ -182,7 +234,10 @@ impl Picker {
             #[cfg(not(feature = "password-edit"))]
             let missing = false;
             let settings_entry = self.page == Page::Menu && row == "Set";
-            let ranges = if destructive || missing || settings_entry { Vec::new() } else if matches!(self.page, Page::Files | Page::Passwords) {
+            let ranges = if destructive || missing || settings_entry { Vec::new() } else if self.page == Page::Applications {
+                self.application_rows.get(i + self.offset).and_then(|&index| self.applications.get(index))
+                    .and_then(|app| self.compiled_search.as_ref().and_then(|q| q.match_ranges(&app.name))).unwrap_or_default()
+            } else if matches!(self.page, Page::Files | Page::Passwords | Page::Windows) {
                 self.compiled_search.as_ref().and_then(|q| q.match_ranges(row)).unwrap_or_default()
             } else { selio::match_ranges(&self.query,row,false) };
             let prefix = if self.page == Page::Files || self.page == Page::Passwords { row.rfind(['/', '\\']).map_or(0, |i| i+1) } else { 0 };
@@ -203,7 +258,7 @@ impl Picker {
                 Err(_) => ("Exclusion setting could not be read", 0xefc36b),
             })
         } else { None };
-        let footer = if !self.error.is_empty() { self.error.clone() }
+        let footer = if self.application_launch.is_some() { if self.page == Page::Windows { "Activating window...".into() } else { "Launching application...".into() } } else if !self.error.is_empty() { self.error.clone() }
         else { footer_text(self.page, count, self.cached.len(), busy, exclusion_status.map(|(status, _)| status)) };
         let footer_top = h.saturating_sub(px(34));
         if footer_top < h { buf[footer_top*w..(footer_top+1)*w].fill(0x414449); }
@@ -220,8 +275,8 @@ impl Picker {
         } else { text(&mut buf,w,h,font,px(20),baseline,&footer,color); }
         #[cfg(feature = "password-edit")]
         if delete_hint {
-            let x = super::delete::hint_x(w,font);
-            text(&mut buf,w,h,font,x,baseline,super::delete::HINT,0x9acb8b);
+            let x = super::delete::hint_x(w,font,&delete_label);
+            text(&mut buf,w,h,font,x,baseline,&delete_label,0x9acb8b);
         }
         window_border(&mut buf,w,h);
         buf.present().map_err(|e| e.to_string())
@@ -247,6 +302,9 @@ mod tests {
         assert_eq!(footer_text(Page::Files, 4, 4, false, None), "4 results | Enter | Esc");
         assert_eq!(footer_text(Page::Files, 1500, 1000, false, None), "1500 results (showing 1000) | Enter | Esc");
         assert_eq!(footer_text(Page::Files, 4, 4, true, None), "4 results | Scanning... | Esc");
+        assert_eq!(footer_text(Page::Applications, 0, 0, true, None), "Loading applications... | Tab | Esc");
+        assert_eq!(footer_text(Page::Applications, 4, 4, false, None), "4 applications | Tab | Enter | Esc");
+        assert_eq!(footer_text(Page::Windows, 4, 4, false, None), "4 windows | Tab | Enter | Esc");
         assert_eq!(footer_text(Page::Passwords, 0, 0, true, None), "Loading passwords... | Esc");
         assert_eq!(footer_text(Page::Passwords, 4, 4, false, None), "4 results | Enter | Esc");
         assert_eq!(footer_text(Page::Drives, 2, 2, false, None), "2 locations | Enter | Esc");

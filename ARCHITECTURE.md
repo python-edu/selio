@@ -41,7 +41,7 @@ The active picker page is represented by one `Page` enum (including the shared l
 
 Background polling sets the event-loop schedule once per cycle: 50 ms while a search, password listing, password copy or field operation is pending, otherwise idle. Password listing state is derived from worker presence; only file search retains a snapshot busy flag.
 
-On both platforms, a header drive icon and Ctrl+D open the drive list from any file scope without changing the initial working-directory navigation. The small anti-aliased drive outline has no filled background and uses shared DPI-scaled bounds for rendering and mouse input. On Linux, the location list reads /proc/self/mountinfo without traversing mounts, includes root and home, and filters system mounts. On Windows, the drive list uses GetLogicalDrives through the file adapter without new dependencies or filesystem traversal. Selecting a location starts the existing background search at its absolute root with the saved Files query, independent of the temporary location filter. The scanner prunes excluded directory subtrees when Use exclusions is enabled (the default), independently of hidden-directory filtering. Leaving a scope cancels its search; Escape from the drive list restores the previous scope and query. The scan worker keeps its result channel open until any root error is sent, so a failed scan cannot silently become idle.
+On both platforms, clicking the scope header or using Ctrl+D opens the location list from any file scope without changing the initial working-directory navigation. Shared DPI-scaled geometry excludes the help hint and the search input from the header action; no separate drive icon is rendered. On Linux, the location list reads /proc/self/mountinfo without traversing mounts, includes root and home, and filters system mounts. On Windows, the drive list uses GetLogicalDrives through the file adapter without new dependencies or filesystem traversal. Selecting a location starts the existing background search at its absolute root with the saved Files query, independent of the temporary location filter. The scanner prunes excluded directory subtrees when Use exclusions is enabled (the default), independently of hidden-directory filtering. Leaving a scope cancels its search; Escape from the location list restores the previous scope and query in either invocation mode. Direct invocation records a session-level flag, so Escape from the root picker routes to the same guarded exit action as Ctrl+Q instead of visiting the main menu. Temporary views, help, confirmations and pending copies keep their cancellation action; repeated Escape presses from a held key are ignored. The scan worker keeps its result channel open until any root error is sent, so a failed scan cannot silently become idle.
 
 The shared `gui/text_edit.rs` component owns each input's string, UTF-8 grapheme-boundary cursor, selection anchor and viewport/drag state. The picker query, independent decrypted field and three generator text inputs use the same keyboard, mouse, clipboard and clipped-rendering path. The old query paste and field/generator-specific editing code are removed. A typed input policy preserves single-line, notes and numeric validation; only query content changes trigger result refresh. Geometry is shared between drawing and hit testing. The existing locked `unicode-segmentation` crate is now used directly to avoid splitting graphemes. The renderer remains software-based (font coverage, complex-script shaping and IME behavior still require platform testing).
 
@@ -119,3 +119,48 @@ retaining all labels for new queries. After discovery it prepares one
 CandidateCorpus for subsequent queries, using its cancellation and preview
 API. Obsolete generations are cancelled and never published. The scan is
 cancelled separately on scope close. No shared scoring rules are duplicated.
+
+
+## Context-specific keyboard dispatch
+
+`gui/shortcuts.rs` owns the typed mode-action registry, default chords,
+validated partial TOML overrides and display labels. The active Page or
+field selects its context; controls and text selection retain priority.
+Fixed navigation, text editing, help, quit and confirmation keys are not
+remappable. Exact modifiers avoid accidental alternate chord matches.
+Invalid maps fall back atomically to defaults and expose a warning in F1.
+Help is an input-consuming overlay above temporary dialogs, including
+updater and password confirmations. It does not expose decrypted values.
+The Windows launcher and user-managed Linux hotkeys are separate.
+
+
+## Application picker
+
+`applications.rs` traverses only platform launcher directories, without
+following directory links. Linux precedence uses the desktop-file ID,
+including Hidden suppression; localized names and visibility filters apply.
+Flatpak/Snap export roots are appended if missing from XDG directories.
+GIO handles launch semantics (Exec argument expansion, terminal and D-Bus
+activation) rather than Selio implementing a shell-like parser. Windows
+uses Start Menu .lnk shortcuts and ShellExecuteW on a COM-initialized worker.
+The provider keeps a concrete launcher path separate from its display name.
+Duplicate names are disambiguated in presentation; Rust Common queries
+rank the original names and return stable indices. The catalog crate is
+reference metadata, not installed-application discovery, and is not used.
+Reopen the mode for fresh discovery; a cancellable list worker and separate
+launch worker keep the GUI responsive subject to filesystem access. No
+new Cargo dependencies, persistent index, global hooks or updater changes.
+
+
+## Window switcher
+
+`windows.rs` contains independent X11 EWMH and Win32 adapters. The
+existing locked x11rb 0.13.2 dependency is used directly on Linux. No
+external window-list shell command is needed. Window identities and PIDs
+remain separate from labels; closed targets and refused activation are
+reported without content in diagnostics. X11 sends an EWMH pager request
+and waits briefly for active-window confirmation, and Windows uses the
+foreground activation API. A cancellable discovery worker and the existing
+application action worker serve a separate Page::Windows. Tab/header
+switching preserves the query. Native Wayland enumeration/activation is
+deferred; the provider returns an unavailable capability.

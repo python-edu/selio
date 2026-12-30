@@ -5,6 +5,8 @@ use fontdue::{Font, FontSettings};
 
 mod render;
 mod text_edit;
+mod shortcuts;
+use shortcuts::Action;
 use text_edit::{TextEdit, Input, Effect, Pointer, Area};
 mod settings;
 mod editor;
@@ -19,13 +21,13 @@ mod field;
 mod generator;
 #[cfg(feature = "password-edit")]
 mod delete;
-use background::PasswordList;
+use background::{PasswordList, ApplicationList, WindowList, ListJob};
 
 const HEADER_EXTRA: usize = 14;
 const ROW_TOP: usize = 74 + HEADER_EXTRA;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Page { Menu, Files, Drives, Passwords, Settings(SettingsPage), #[cfg(feature = "password-edit")] Manage }
+enum Page { Menu, Files, Drives, Passwords, Applications, Windows, Settings(SettingsPage), #[cfg(feature = "password-edit")] Manage }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum SettingsPage {
@@ -62,6 +64,14 @@ struct Picker {
     fatal_error: Option<String>,
     manager: Option<selio::pass::Manager>,
     password_list: Option<PasswordList>,
+    application_list: Option<ApplicationList>,
+    application_launch: Option<std::thread::JoinHandle<io::Result<()>>>,
+    applications: Vec<selio::applications::Application>,
+    application_rows: Vec<usize>,
+    window_list: Option<WindowList>,
+    windows: Vec<selio::windows::Target>,
+    window_rows: Vec<usize>,
+    window_discovery_error: Option<String>,
     default_editor: String,
     copy_result: Option<std::process::Child>,
     entries: Vec<String>,
@@ -71,6 +81,7 @@ struct Picker {
     mouse: (f64, f64),
     error: String,
     page: Page,
+    direct_mode: bool,
     editors: std::collections::HashMap<String, Vec<String>>,
     editor_completion: Option<editor::Completion>,
     file_root: Option<PathBuf>,
@@ -78,6 +89,9 @@ struct Picker {
     modifiers: ModifiersState,
     focused: bool,
     help: bool,
+    help_offset: usize,
+    shortcuts: shortcuts::Bindings,
+    shortcut_warning: bool,
     search: Option<selio::file_search::Search>,
     search_settings: Option<selio::search::Settings>,
     compiled_search: Option<selio::search::Query>,
@@ -87,6 +101,17 @@ struct Picker {
     cached: Vec<String>,
     file_rows: Vec<(PathBuf, selio::files::EntryKind)>,
 }
+// Escape closes a direct invocation only at its root picker, not when
+// cancelling a temporary page, help, a confirmation or a pending copy.
+fn direct_escape_quits(direct_mode: bool, page: Page, temporary: bool) -> bool {
+    direct_mode && matches!(page, Page::Files | Page::Passwords | Page::Applications | Page::Windows) && !temporary
+}
+
+fn quit_shortcut(key: &Key, modifiers: ModifiersState, escape_quits: bool) -> bool {
+    shortcuts::ctrl(key, modifiers, "q")
+        || (escape_quits && modifiers.is_empty() && *key == Key::Named(NamedKey::Escape))
+}
+
 // AltGr may be reported as Ctrl+Alt on Windows.
 fn accepts_text(modifiers: ModifiersState, text: &str) -> bool {
     !modifiers.super_key()
@@ -147,6 +172,13 @@ impl Picker {
 
     fn reset_page(&mut self, page: Page) {
         self.page = page;
+        self.application_list = None;
+        self.applications.clear();
+        self.application_rows.clear();
+        self.window_list = None;
+        self.windows.clear();
+        self.window_rows.clear();
+        self.window_discovery_error = None;
         self.editor_completion = None;
         self.query.clear(); self.selected = 0; self.offset = 0;
         self.entries.clear(); self.error.clear();
@@ -167,9 +199,47 @@ impl Picker {
             let result = selio::pass::Manager::selected().and_then(|manager| Ok((manager.entries_until(&|| token.load(std::sync::atomic::Ordering::Relaxed))?, manager)));
             let _ = sender.send(result);
         });
-        self.password_list = Some(PasswordList { receiver, cancelled, worker: Some(worker) });
+        self.password_list = Some(ListJob { receiver, cancelled, worker: Some(worker) });
         self.refresh();
     }
+    fn load_applications(&mut self) {
+        self.reset_page(Page::Applications);
+        self.search_settings = selio::config::search_settings(selio::search::Profile::Selector).ok();
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let cancelled = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let token = cancelled.clone();
+        let worker = std::thread::spawn(move || {
+            let result = selio::applications::discover(&|| token.load(std::sync::atomic::Ordering::Relaxed));
+            let _ = sender.send(result);
+        });
+        self.application_list = Some(ListJob { receiver, cancelled, worker: Some(worker) });
+        self.refresh();
+    }
+
+    fn load_windows(&mut self) {
+        self.reset_page(Page::Windows);
+        self.search_settings = selio::config::search_settings(selio::search::Profile::Selector).ok();
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let cancelled = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let token = cancelled.clone();
+        let worker = std::thread::spawn(move || {
+            let result = selio::windows::discover(&|| token.load(std::sync::atomic::Ordering::Relaxed));
+            let _ = sender.send(result);
+        });
+        self.window_list = Some(ListJob { receiver, cancelled, worker: Some(worker) });
+        self.refresh();
+    }
+
+    fn switch_app_page(&mut self) {
+        let query = self.query.as_str().to_owned();
+        match self.page {
+            Page::Applications => self.load_windows(),
+            Page::Windows => self.load_applications(),
+            _ => return,
+        }
+        if !query.is_empty() { self.query.set(query); self.refresh(); }
+    }
+
     fn load_files(&mut self, root: PathBuf) {
         self.reset_page(Page::Files);
         self.file_root = Some(root.clone());
@@ -185,9 +255,15 @@ impl Picker {
         if let Some(parent) = self.file_root.as_ref().and_then(|p| p.parent()).map(|p| p.to_path_buf()) { self.load_files(parent); }
     }
     fn refresh(&mut self) {
-        if matches!(self.page, Page::Files | Page::Passwords) {
-            self.cached.clear(); self.file_rows.clear(); self.count = 0;
+        if matches!(self.page, Page::Files | Page::Passwords | Page::Applications | Page::Windows) {
+            self.cached.clear(); self.file_rows.clear(); self.application_rows.clear(); self.window_rows.clear(); self.count = 0;
             self.compiled_search = None;
+            if self.page == Page::Windows {
+                if let Some(error) = &self.window_discovery_error {
+                    self.error = error.clone();
+                    return;
+                }
+            }
             let Some(settings) = self.search_settings else {
                 self.error = "Invalid [search] configuration".into();
                 self.search_busy = false;
@@ -202,6 +278,20 @@ impl Picker {
                 self.error = "Invalid search query".into();
                 return;
             };
+            if self.page == Page::Applications {
+                let result = compiled.search(self.applications.iter().map(|app| app.name.as_str()), &std::sync::atomic::AtomicBool::new(false))
+                    .expect("uncancelled application search");
+                self.count = result.total_matches;
+                self.application_rows = result.hits.into_iter().map(|h| h.index).collect();
+                self.cached = self.application_rows.iter().map(|&i| self.applications[i].label.clone()).collect();
+            }
+            if self.page == Page::Windows {
+                let result = compiled.search(self.windows.iter().map(|window| window.label.as_str()), &std::sync::atomic::AtomicBool::new(false))
+                    .expect("uncancelled window search");
+                self.count = result.total_matches;
+                self.window_rows = result.hits.into_iter().map(|h| h.index).collect();
+                self.cached = self.window_rows.iter().map(|&i| self.windows[i].label.clone()).collect();
+            }
             if self.page == Page::Passwords {
                 // Password search consumes only already listed identifiers.
                 let result = compiled.search(self.entries.iter().map(String::as_str), &std::sync::atomic::AtomicBool::new(false))
@@ -283,10 +373,34 @@ impl Picker {
             self.resume_files(Some(PathBuf::from(entry)));
             return;
         }
+        if self.page == Page::Windows {
+            if self.application_launch.is_none() {
+                if let Some(window) = self.window_rows.get(self.selected).and_then(|&i| self.windows.get(i)).cloned() {
+                    self.error = "Activating window...".into();
+                    self.application_launch = Some(std::thread::spawn(move || window.activate()));
+                }
+            }
+            return;
+        }
+        if self.page == Page::Applications {
+            if self.application_launch.is_none() {
+                if let Some(app) = self.application_rows.get(self.selected).and_then(|&i| self.applications.get(i)).cloned() {
+                    self.error = "Launching application...".into();
+                    self.application_launch = Some(std::thread::spawn(move || app.launch()));
+                }
+            }
+            return;
+        }
         if self.page == Page::Files {
             if let Some(path) = self.file_rows.get(self.selected).map(|(path, _)| path.clone()) {
                 if path.is_dir() { self.load_files(path); return; }
-                match selio::files::open(&path) { Ok(()) => el.exit(), Err(e) => self.error = crate::diagnostic::message("Operation failed", &e) }
+                match selio::files::open(&path) {
+                    Ok(()) => el.exit(),
+                    Err(e) => {
+                        crate::diagnostic::record("File opening failed", Some(e.kind()));
+                        self.error = e.to_string();
+                    }
+                }
             }
             return;
         }
@@ -294,6 +408,8 @@ impl Picker {
             #[cfg(feature = "password-edit")]
             if entry == "Manage passwords" { self.management = Default::default(); self.load_passwords(Page::Manage); return; }
             if entry == "Files" { self.resume_files(None); }
+            else if entry == "Applications" { self.load_applications(); }
+            else if entry == "Windows" { self.load_windows(); }
             else if entry == "Set" { self.settings_page(SettingsPage::Root); }
             else { self.load(); }
             return;
@@ -340,6 +456,31 @@ impl ApplicationHandler for Picker {
         match result {Ok((window,surface))=>{window.request_redraw();self.window=Some(window);self.surface=Some(surface);},Err(e)=>{crate::diagnostic::record("Window initialization failed", None);self.fatal_error=Some(e);el.exit();}}
     }
     fn window_event(&mut self,el:&ActiveEventLoop,_:WindowId,event:WindowEvent) {
+        // Help is a real modal overlay in every context. No key or pointer
+        // event may activate a hidden action behind it.
+        if let WindowEvent::KeyboardInput { event, is_synthetic: false, .. } = &event {
+            if self.focused && event.state == ElementState::Pressed {
+                // A held action must never activate the next view/confirmation.
+                if event.repeat && matches!(event.logical_key, Key::Named(NamedKey::Escape | NamedKey::Enter | NamedKey::F1)) { return; }
+                if shortcuts::plain(event, self.modifiers, NamedKey::F1) {
+                    self.help = !self.help;
+                    self.help_offset = 0;
+                    self.query.stop_drag();
+                    #[cfg(feature = "password-edit")]
+                    if let Some(field) = &mut self.field { field.stop_drag(); }
+                    if let Some(w) = &self.window { w.request_redraw(); }
+                    return;
+                }
+                if self.help && !shortcuts::ctrl(&event.logical_key, self.modifiers, "q") {
+                    if shortcuts::plain(event, self.modifiers, NamedKey::Escape) { self.help = false; }
+                    else if shortcuts::plain(event, self.modifiers, NamedKey::ArrowUp) { self.help_offset = self.help_offset.saturating_sub(1); }
+                    else if shortcuts::plain(event, self.modifiers, NamedKey::ArrowDown) { self.help_offset = self.help_offset.saturating_add(1); }
+                    if let Some(w) = &self.window { w.request_redraw(); }
+                    return;
+                }
+            }
+        }
+        if self.help && matches!(&event, WindowEvent::MouseInput { .. } | WindowEvent::MouseWheel { .. } | WindowEvent::CursorMoved { .. }) { return; }
         if let Some(dialog) = &self.updater {
             match &event {
                 WindowEvent::CloseRequested if dialog.busy() => { self.close_update(); if let Some(w) = &self.window { w.request_redraw(); } return; },
@@ -361,9 +502,11 @@ impl ApplicationHandler for Picker {
             }
         }
         if let WindowEvent::KeyboardInput { event, is_synthetic: false, .. } = &event {
+            let temporary = self.help || self.copy_result.is_some() || self.application_launch.is_some();
+            #[cfg(feature = "password-edit")]
+            let temporary = temporary || self.field.is_some() || self.deletion.is_some();
             if self.focused && event.state == ElementState::Pressed
-                && self.modifiers == ModifiersState::CONTROL
-                && matches!(&event.logical_key, Key::Character(c) if c.eq_ignore_ascii_case("q"))
+                && quit_shortcut(&event.logical_key, self.modifiers, direct_escape_quits(self.direct_mode, self.page, temporary))
             {
                 #[cfg(feature = "password-edit")]
                 if self.field.as_ref().is_some_and(field::Field::saving) { return; }
@@ -434,7 +577,7 @@ impl ApplicationHandler for Picker {
         }
         if self.copy_result.is_some() {
             if let WindowEvent::KeyboardInput { event, is_synthetic: false, .. } = &event {
-                if self.focused && event.state == ElementState::Pressed && event.logical_key == Key::Named(NamedKey::Escape) {
+                if self.focused && event.state == ElementState::Pressed && shortcuts::plain(event, self.modifiers, NamedKey::Escape) {
                     self.cancel_copy(); self.error = "Copy cancelled".into();
                     if let Some(w) = &self.window { w.request_redraw(); }
                     return;
@@ -442,6 +585,8 @@ impl ApplicationHandler for Picker {
             }
         }
         if self.copy_result.is_some() && matches!(&event, WindowEvent::KeyboardInput { .. } | WindowEvent::MouseInput { .. }) { return; }
+        if self.application_launch.is_some() && matches!(&event, WindowEvent::KeyboardInput { .. } | WindowEvent::MouseInput { .. } | WindowEvent::MouseWheel { .. }) { return; }
+
         match event {
             WindowEvent::CloseRequested=>el.exit(),
             WindowEvent::RedrawRequested=>{if let Err(e)=self.draw(){crate::diagnostic::record("Window drawing failed", None);self.fatal_error=Some(e.to_string());el.exit();}return;},
@@ -452,25 +597,11 @@ impl ApplicationHandler for Picker {
             WindowEvent::ModifiersChanged(m)=>self.modifiers=m.state(),
             WindowEvent::KeyboardInput{event,is_synthetic,..} if event.state==ElementState::Pressed=>{
                 if !self.focused || is_synthetic || self.modifiers.super_key() { return; }
-                #[cfg(feature = "password-edit")]
-                if self.page == Page::Manage && event.repeat && event.logical_key == Key::Named(NamedKey::Enter) { return; }
-                if event.logical_key == Key::Named(NamedKey::F1) && self.modifiers.is_empty() {
-                    self.help = !self.help; self.query.stop_drag();
-                    if let Some(w)=&self.window {w.request_redraw();} return;
-                }
-                if self.help {
-                    if event.logical_key == Key::Named(NamedKey::Escape) { self.help = false; if let Some(w)=&self.window {w.request_redraw();} }
+                if matches!(self.page, Page::Applications | Page::Windows)
+                    && shortcuts::plain(&event,self.modifiers,NamedKey::Tab) {
+                    if !event.repeat { self.switch_app_page(); }
+                    if let Some(w) = &self.window { w.request_redraw(); }
                     return;
-                }
-                #[cfg(feature = "password-edit")]
-                if self.page == Page::Passwords {
-                    if self.modifiers == ModifiersState::CONTROL && event.logical_key == Key::Named(NamedKey::Delete) {
-                        if !event.repeat { self.request_delete(); }
-                        if let Some(w) = &self.window { w.request_redraw(); }
-                        return;
-                    }
-                    // A held confirmation key must not copy the next entry.
-                    if event.repeat && event.logical_key == Key::Named(NamedKey::Enter) { return; }
                 }
                 if self.page == Page::Settings(SettingsPage::ManualEditor) {
                     if (self.modifiers.is_empty() || self.modifiers == ModifiersState::SHIFT) && event.logical_key == Key::Named(NamedKey::Tab) {
@@ -502,23 +633,40 @@ impl ApplicationHandler for Picker {
                         if let Some(w)=&self.window {w.request_redraw();} return;
                     }
                 }
-                if self.page == Page::Files {
-                    if self.modifiers == ModifiersState::CONTROL && matches!(&event.logical_key, Key::Character(c) if c.eq_ignore_ascii_case("d")) {
-                        if !event.repeat { self.show_drives(); }
-                        if let Some(w)=&self.window {w.request_redraw();} return;
+                // Text selection takes precedence (notably Ctrl+C in Files).
+                if let Some(action) = self.shortcuts.picker_action(self.page, &event.logical_key, self.modifiers) {
+                    if !event.repeat {
+                        match action {
+                            Action::Locations => self.show_drives(),
+                            Action::Parent => self.parent_scope(),
+                            Action::CopyPath => {
+                                if let Some(path) = self.file_rows.get(self.selected).map(|(path, _)| path) {
+                                    match selio::files::copy_path(path) {
+                                        Ok(()) => el.exit(),
+                                        Err(e) => self.error = crate::diagnostic::message("File operation failed", &e),
+                                    }
+                                }
+                            }
+                            Action::OpenSystem => {
+                                if let Some(path) = self.file_rows.get(self.selected).map(|(path, _)| path) {
+                                    match selio::files::open_system(path) {
+                                        Ok(()) => el.exit(),
+                                        Err(e) => {
+                                            crate::diagnostic::record("System file opening failed", Some(e.kind()));
+                                            self.error = e.to_string();
+                                        }
+                                    }
+                                }
+                            }
+                            #[cfg(feature = "password-edit")]
+                            Action::DeletePassword => self.request_delete(),
+                            _ => {}
+                        }
                     }
-                    if self.modifiers.control_key() && !self.modifiers.alt_key() && matches!(&event.logical_key, Key::Character(c) if c.eq_ignore_ascii_case("c")) {
-                        if let Some(path)=self.file_rows.get(self.selected).map(|(path, _)| path) { match selio::files::copy_path(path) { Ok(())=>el.exit(), Err(e)=>self.error=crate::diagnostic::message("File operation failed", &e) } }
-                        if let Some(w)=&self.window {w.request_redraw();} return;
-                    }
-                    if self.modifiers.alt_key() && event.logical_key == Key::Named(NamedKey::ArrowUp) { self.parent_scope(); if let Some(w)=&self.window {w.request_redraw();} return; }
-                    if self.modifiers.alt_key() && event.logical_key == Key::Named(NamedKey::Enter) {
-                        if let Some(path)=self.file_rows.get(self.selected).map(|(path, _)| path) { match selio::files::open_system(path) { Ok(())=>el.exit(), Err(e)=>self.error=crate::diagnostic::message("File operation failed", &e) } }
-                        if let Some(w)=&self.window {w.request_redraw();} return;
-                    }
+                    if let Some(w) = &self.window { w.request_redraw(); }
+                    return;
                 }
-                if (self.modifiers.control_key() || self.modifiers.alt_key())
-                    && !event.text.as_ref().is_some_and(|s| accepts_text(self.modifiers, s)) { return; }
+                if !self.modifiers.is_empty() { return; }
                 match event.logical_key {
                     Key::Named(NamedKey::Escape)=>{
                         #[cfg(feature = "password-edit")]
@@ -528,7 +676,7 @@ impl ApplicationHandler for Picker {
                             if self.saved_files.is_some() { self.resume_files(None); } else { self.menu(); }
                             if let Some(w)=&self.window {w.request_redraw();} return;
                         }
-                        if let Page::Settings(page) = self.page { match page.parent() { Page::Settings(parent) => self.settings_page(parent), _ => self.menu() } } else if self.page == Page::Files || self.page == Page::Passwords { self.menu(); } else { el.exit(); }
+                        if let Page::Settings(page) = self.page { match page.parent() { Page::Settings(parent) => self.settings_page(parent), _ => self.menu() } } else if matches!(self.page, Page::Files | Page::Passwords | Page::Applications | Page::Windows) { self.menu(); } else { el.exit(); }
                     },
                     Key::Named(NamedKey::Enter)=>self.activate(el),
                     Key::Named(NamedKey::ArrowUp)=>self.selected=self.selected.saturating_sub(1),
@@ -551,7 +699,7 @@ impl ApplicationHandler for Picker {
                     if let Some(w) = &self.window {
                         let size = w.inner_size();
                         let font = render::ScaledFont { font: &self.font, scale: (w.scale_factor()*self.gui_scale) as f32 };
-                        if delete::hint_hit(size.width as usize,size.height as usize,&font,self.mouse) {
+                        if delete::hint_hit(size.width as usize,size.height as usize,&font,self.mouse,&self.delete_hint_label()) {
                             self.request_delete();
                             if let Some(w) = &self.window { w.request_redraw(); }
                             return;
@@ -563,10 +711,30 @@ impl ApplicationHandler for Picker {
                 }
                 let scale = self.window.as_ref().map_or(1.0, |w| w.scale_factor() * self.gui_scale);
 
+                if !self.help && matches!(self.page, Page::Applications | Page::Windows) {
+                    if let Some(w) = &self.window {
+                        let font = render::ScaledFont { font: &self.font, scale: scale as f32 };
+                        let (_, second) = app_tab_positions(&font);
+                        let x = self.mouse.0;
+                        let y = self.mouse.1;
+                        let boundary = header_hint_x(w.inner_size().width as usize,scale,render::text_width(&font,self.help_hint()));
+                        let first_start = (20.0 * scale).round();
+                        let end = (second + render::text_width_at(&font,"Windows",19.0)) as f64;
+                        if y >= 0.0 && y < (46.0 * scale).round() && x >= first_start && x < end.min(boundary as f64) {
+                            if (x < second as f64 && self.page == Page::Windows) || (x >= second as f64 && self.page == Page::Applications) {
+                                self.switch_app_page();
+                            }
+                            if let Some(w) = &self.window { w.request_redraw(); }
+                            return;
+                        }
+                    }
+                }
                 if !self.help && self.page == Page::Files {
                     if let Some(w) = &self.window {
-                        let (x, y) = drive_button_bounds(w.inner_size().width as usize, scale);
-                        if x.contains(&(self.mouse.0 as usize)) && y.contains(&(self.mouse.1 as usize)) {
+                        let font = render::ScaledFont { font: &self.font, scale: scale as f32 };
+                        let (x, y) = scope_header_bounds(w.inner_size().width as usize, scale, render::text_width(&font, self.help_hint()));
+                        if self.mouse.0 >= x.start as f64 && self.mouse.0 < x.end as f64
+                            && self.mouse.1 >= y.start as f64 && self.mouse.1 < y.end as f64 {
                             self.show_drives();
                             if let Some(w) = &self.window { w.request_redraw(); }
                             return;
@@ -582,10 +750,20 @@ impl ApplicationHandler for Picker {
         if let Some(w)=&self.window {w.request_redraw();}
     }
 }
-// Physical coordinates shared by drawing and mouse input.
-fn drive_button_bounds(width: usize, scale: f64) -> (std::ops::Range<usize>, std::ops::Range<usize>) {
+fn app_tab_positions(font: &render::ScaledFont) -> (usize,usize) {
+    let left = (20.0 * font.scale).round() as usize;
+    let second = left + render::text_width_at(font,"Applications  /  ",19.0);
+    (left, second)
+}
+
+// Shared geometry: the clickable scope header ends before the help hint.
+fn header_hint_x(width: usize, scale: f64, hint_width: usize) -> usize {
+    width.saturating_sub(hint_width.saturating_add((20.0 * scale).round() as usize))
+}
+
+fn scope_header_bounds(width: usize, scale: f64, hint_width: usize) -> (std::ops::Range<usize>, std::ops::Range<usize>) {
     let px = |n: f64| (n * scale).round() as usize;
-    (width.saturating_sub(px(44.0))..width.saturating_sub(px(20.0)), px(10.0)..px(36.0))
+    (px(20.0)..header_hint_x(width, scale, hint_width).saturating_sub(px(8.0)), 0..px(46.0))
 }
 
 // A location filter is temporary; the original file query belongs to the file scope.
@@ -597,17 +775,25 @@ fn files_destination(saved: Option<(PathBuf, String)>, location: Option<PathBuf>
 }
 
 fn menu_entries() -> Vec<String> {
-    vec!["Passwords".into(), "Files".into(), #[cfg(feature = "password-edit")] "Manage passwords".into(), "Set".into()]
+    vec!["Passwords".into(), "Files".into(), "Applications".into(), "Windows".into(), #[cfg(feature = "password-edit")] "Manage passwords".into(), "Set".into()]
 }
 pub fn open(passwords:bool, files:Option<PathBuf>)->io::Result<()> {
-    open_impl(passwords, files, None)
+    open_impl(passwords, files, None, None)
 }
 
 pub fn open_update_result(status: &str, version: &str) -> io::Result<()> {
-    open_impl(false, None, Some((status, version)))
+    open_impl(false, None, Some((status, version)), None)
 }
 
-fn open_impl(passwords:bool, files:Option<PathBuf>, update_result: Option<(&str, &str)>)->io::Result<()> {
+pub fn open_applications() -> io::Result<()> {
+    open_impl(false, None, None, Some(Page::Applications))
+}
+
+pub fn open_windows() -> io::Result<()> {
+    open_impl(false, None, None, Some(Page::Windows))
+}
+
+fn open_impl(passwords:bool, files:Option<PathBuf>, update_result: Option<(&str, &str)>, apps: Option<Page>)->io::Result<()> {
     let paths=["/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf","/usr/share/fonts/TTF/DejaVuSans.ttf","/usr/share/fonts/dejavu-sans-fonts/DejaVuSans.ttf","C:/Windows/Fonts/segoeui.ttf"];
     let bytes=std::env::var_os("SELIO_FONT").and_then(|p|std::fs::read(p).ok()).or_else(||paths.iter().find_map(|p|std::fs::read(p).ok())).ok_or_else(||io::Error::other("Set SELIO_FONT to a local TrueType font"))?;
     let font=Font::from_bytes(bytes,FontSettings::default()).map_err(io::Error::other)?;
@@ -615,9 +801,17 @@ fn open_impl(passwords:bool, files:Option<PathBuf>, update_result: Option<(&str,
         crate::diagnostic::record("Invalid GUI scale configuration", Some(e.kind()));
         selio::config::default_gui_scale()
     });
-    let mut picker=Picker{updater:None,gui_scale,#[cfg(feature = "password-edit")] management:Default::default(),#[cfg(feature = "password-edit")] field:None,#[cfg(feature = "password-edit")] deletion:None,window:None,surface:None,font,fatal_error:None,manager:None,password_list:None,default_editor:"System default".into(),copy_result:None,entries:menu_entries(),query:TextEdit::default(),selected:0,offset:0,mouse:(0.0,0.0),error:String::new(),page:Page::Menu,editors:Default::default(),editor_completion:None,file_root:None,saved_files:None,modifiers:ModifiersState::empty(),focused:false,help:false,search:None,search_settings:None,compiled_search:None,generation:0,search_busy:false,count:0,cached:Vec::new(),file_rows:Vec::new()};
+    let (shortcuts, shortcut_warning) = match shortcuts::Bindings::load() {
+        Ok(bindings) => (bindings, false),
+        Err(e) => {
+            crate::diagnostic::record("Invalid shortcuts configuration", Some(e.kind()));
+            (shortcuts::Bindings::default(), true)
+        }
+    };
+    let mut picker=Picker{updater:None,gui_scale,shortcuts,shortcut_warning,help_offset:0,#[cfg(feature = "password-edit")] management:Default::default(),#[cfg(feature = "password-edit")] field:None,#[cfg(feature = "password-edit")] deletion:None,window:None,surface:None,font,fatal_error:None,manager:None,password_list:None,application_list:None,application_launch:None,applications:Vec::new(),application_rows:Vec::new(),window_list:None,windows:Vec::new(),window_rows:Vec::new(),window_discovery_error:None,default_editor:"System default".into(),copy_result:None,entries:menu_entries(),query:TextEdit::default(),selected:0,offset:0,mouse:(0.0,0.0),error:String::new(),page:Page::Menu,direct_mode:passwords || files.is_some() || apps.is_some(),editors:Default::default(),editor_completion:None,file_root:None,saved_files:None,modifiers:ModifiersState::empty(),focused:false,help:false,search:None,search_settings:None,compiled_search:None,generation:0,search_busy:false,count:0,cached:Vec::new(),file_rows:Vec::new()};
     picker.refresh();
     if passwords {picker.load();}
+    match apps { Some(Page::Applications) => picker.load_applications(), Some(Page::Windows) => picker.load_windows(), _ => {} }
     if let Some(root) = files {picker.load_files(root);}
     if let Some((status, version)) = update_result { picker.open_update_result(status, version); }
     EventLoop::new().map_err(|e|io::Error::other(e.to_string()))?.run_app(&mut picker).map_err(|e|io::Error::other(e.to_string()))?;
@@ -628,13 +822,42 @@ fn open_impl(passwords:bool, files:Option<PathBuf>, update_result: Option<(&str,
 mod tests {
     use super::*;
     #[test]
-    fn drive_button_geometry() {
-        assert_eq!(drive_button_bounds(720, 1.0), (676..700, 10..36));
-        assert_eq!(drive_button_bounds(900, 1.25), (845..875, 13..45));
-        assert_eq!(drive_button_bounds(1440, 2.0), (1352..1400, 20..72));
-        let (x, y) = drive_button_bounds(720, 1.0);
-        assert!(x.contains(&682) && y.contains(&23));
-        assert!(!x.contains(&700) && !y.contains(&36));
+    fn scope_header_geometry_excludes_help_and_query() {
+        assert_eq!(scope_header_bounds(720, 1.0, 65), (20..627, 0..46));
+        assert_eq!(scope_header_bounds(900, 1.25, 80), (25..785, 0..58));
+        assert_eq!(scope_header_bounds(1440, 2.0, 120), (40..1264, 0..92));
+        let (x, y) = scope_header_bounds(720, 1.0, 65);
+        assert!(x.contains(&200) && y.contains(&25));
+        assert!(!x.contains(&635) && !y.contains(&46));
+        assert!(scope_header_bounds(10, 1.0, 65).0.is_empty());
+    }
+    #[test]
+    fn direct_escape_preserves_subview_cancellation() {
+        for page in [Page::Files, Page::Passwords, Page::Applications, Page::Windows] {
+            assert!(direct_escape_quits(true, page, false));
+            assert!(!direct_escape_quits(false, page, false));
+            // Help, copy and any pending confirmation take precedence.
+            assert!(!direct_escape_quits(true, page, true));
+        }
+        assert!(!direct_escape_quits(true, Page::Drives, false));
+        assert!(!direct_escape_quits(true, Page::Menu, false));
+        assert!(!direct_escape_quits(true, Page::Settings(SettingsPage::Root), false));
+        let esc = Key::Named(NamedKey::Escape);
+        let q = Key::Character("q".into());
+        assert!(!quit_shortcut(&esc, ModifiersState::empty(), direct_escape_quits(true, Page::Drives, false)));
+        assert!(quit_shortcut(&q, ModifiersState::CONTROL, direct_escape_quits(true, Page::Drives, false)));
+    }
+    #[test]
+    fn escape_quits_only_direct_invocation_and_ctrl_q_quits_both() {
+        let esc = Key::Named(NamedKey::Escape);
+        let q = Key::Character("q".into());
+        let none = ModifiersState::empty();
+        assert!(quit_shortcut(&esc, none, true));
+        assert!(!quit_shortcut(&esc, none, false));
+        assert!(!quit_shortcut(&esc, ModifiersState::CONTROL, true));
+        assert!(quit_shortcut(&q, ModifiersState::CONTROL, true));
+        assert!(quit_shortcut(&q, ModifiersState::CONTROL, false));
+        assert!(!quit_shortcut(&q, none, true));
     }
     #[test]
     fn location_switch_preserves_file_query() {
@@ -647,7 +870,7 @@ mod tests {
     }
     #[test]
     fn main_menu_order() {
-        assert_eq!(menu_entries(), vec!["Passwords", "Files", #[cfg(feature = "password-edit")] "Manage passwords", "Set"]);
+        assert_eq!(menu_entries(), vec!["Passwords", "Files", "Applications", "Windows", #[cfg(feature = "password-edit")] "Manage passwords", "Set"]);
     }
     #[test]
     fn settings_navigation() {

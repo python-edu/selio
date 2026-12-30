@@ -31,18 +31,46 @@ Volume, Wi-Fi, Bluetooth, clipboard history and window switching are deferred.
 - Desktop invocation from terminal, application menu, global shortcut or another program.
 - Windows listener: Alt+P opens Passwords, Alt+F opens Files; a conflict must not disable the other registered shortcut. Linux shortcuts remain user-managed and the installer does not change window-manager settings.
 - Same graphical interface regardless of invocation; no duplicate visible windows.
-- Searchable main menu and mode-specific search. Preserve main menu order: Passwords, Files, optional Manage passwords, Set (muted red), including when filtered. Global search must not automatically enumerate sensitive sources or scan entire disks.
-- Direct mode invocation; keyboard-first desktop operation, mouse support and touch-friendly Android operation.
+- Searchable main menu and mode-specific search. Preserve main menu order: Passwords, Files, Applications, Windows, optional Manage passwords, Set (muted red), including when filtered. Global search must not automatically enumerate sensitive sources or scan entire disks.
+- Direct mode invocation; keyboard-first desktop operation, mouse support and touch-friendly Android operation. A directly invoked graphical mode closes with Escape from its root picker (same guarded exit as Ctrl+Q). Temporary views, help, confirmations and pending copies take precedence and Escape cancels them without exiting. Invocation without a mode exposes the main menu and keeps Escape back/cancel navigation.
+- Scope mode-specific shortcuts to the active picker/field; Ctrl+D selects a location in Files and requests confirmed deletion in editable Passwords. Keep ordinary text keys, quit, help, Escape and confirmations fixed. Support optional TOML overrides, exact modifier matching, within-context conflict validation and safe default fallback with a visible warning. F1 uses the effective bindings in the active page or modal, and help must never activate the view behind it.
 - Close after successful actions where appropriate; Escape cancels. No mandatory desktop background process except where platform capabilities require it.
 - Minimal interface, visible selection and highlighted matches; no unnecessary animation.
 
 - Selio is primarily a graphical application, including when launched from a terminal. Report operational errors in the GUI; log startup failures when a window cannot be shown. Do not print errors to the terminal. Explicit CLI data output remains supported. Logs must not contain secrets or password entry names.
 
+## Applications
+
+- Discover installed GUI/application menu entries on Linux and Windows.
+  Linux uses XDG desktop entries and their precedence, localized names
+  and visibility rules; Windows uses native Start Menu shortcuts.
+- Search application names through shared Smart/explicit search modes.
+  Preserve separate identity even for identical display names; launch only
+  the selected registered entry. Never execute arbitrary query text.
+- Discover and launch outside the GUI event loop. Open directly with
+  `selio apps`; close after accepted activation, show errors in the picker.
+  Do not auto-modify window-manager or system-wide shortcuts.
+- First implementation covers Linux desktop entries and Windows Start Menu
+  shortcut files, not command execution, packaged apps without shortcut
+  files, or window switching.
+
+## Running windows
+
+- A separate searchable window picker is available from the main menu and
+  `selio windows`. Tab and the header switch between Applications and
+  Windows; retain the query. Enter focuses the selected existing window.
+- Maintain native window identities separately from titles, exclude the
+  picker itself and non-task windows, revalidate before activation, and
+  keep the picker open on errors. Never store or log window titles.
+- Discover and activate through platform adapters. First implementation:
+  X11 EWMH and Windows desktop APIs. Report unsupported Wayland
+  capability explicitly; do not assume compositor-specific support.
+
 ## Search
 
 In the Terms mode, whitespace-separated terms use AND matching across the full candidate path, in any order. Rank by the weakest matching term: exact match, prefix, word-boundary substring, inside-word substring. Highlight all matching fragments. Natural numeric sorting; deterministic ties. Configurable case sensitivity and optional fuzzy matching. Responsive, cancellable file search in configured roots, with exclusions. Never follow directory symlink cycles. Reuse only complete candidate filters when the library can prove narrowing is safe; include matches outside the visible limit and newly discovered entries, and fall back to a full search when necessary. Idle search workers must sleep. Linux virtual system directories are excluded independently of user exclusions.
 
-Windows file search must support all drive letters assigned to the current session, including mapped network drives and removable media. Enumerate drives without scanning them; scan only the selected scope. Keep the default working-directory navigation on both platforms. Allow changing drives from any Windows file scope using a drive icon on the right of the scope header, and report inaccessible roots in the GUI. Linux uses the same icon and Ctrl+D to list root, home and mounted storage locations. Preserve the file query when choosing or cancelling a location; use a separate query to filter locations.
+Windows file search must support all drive letters assigned to the current session, including mapped network drives and removable media. Enumerate drives without scanning them; scan only the selected scope. Keep the default working-directory navigation on both platforms. Allow changing drives from any Windows file scope by clicking the current path in the header or pressing Ctrl+D, and report inaccessible roots in the GUI. Linux uses the same actions to list root, home and mounted storage locations. Preserve the file query when choosing or cancelling a location in either invocation mode; use a separate query to filter locations.
 
 ## Configuration
 
@@ -63,7 +91,7 @@ Manual editor configuration supports single-line clipboard paste and Tab complet
 - Default to ASCII, with only alphanumeric characters enabled by default. The alphanumeric group contains ASCII lowercase, uppercase and digits, with at least one of each when selected. Selected groups must be represented; reject impossible combinations. Character sets, defaults and length are configurable in TOML. Include accepts explicit Unicode characters; Exclude removes characters from the allowed pool. Do not derive character sets from the system locale or normalize entered secrets. Length counts Unicode scalar values, from 1 to 1024. Exclude takes precedence over Include. Reject impossible selections in the GUI.
 - Search groups and individual entries; copy individual values without exposing other fields.
 - Support Pass and Gopass through independent adapters. Do not require migration or re-encryption for initial testing.
-- Two family users have individual GPG keys and passphrases; shared entries encrypted for both recipients. Both desktop users may add, edit and delete. The password-edit build can delete one exact selected Passwords entry via Ctrl+Delete or its footer action, after a separate confirmation showing the full identifier. Never delete recursively or decrypt for deletion; refresh the list with the existing query, and keep ordinary Delete for text editing. The read-only build has no delete action. Android uses server-enforced read-only Git credentials and has no mutation actions.
+- Two family users have individual GPG keys and passphrases; shared entries encrypted for both recipients. Both desktop users may add, edit and delete. The password-edit build can delete one exact selected Passwords entry via Ctrl+D or its footer action, after a separate confirmation showing the full identifier. Never delete recursively or decrypt for deletion; refresh the list with the existing query, and keep ordinary Delete for text editing. The read-only build has no delete action. Android uses server-enforced read-only Git credentials and has no mutation actions.
 - Use existing private Git server; handle conflicts without silent overwrites. Never commit plaintext.
 - Delegate cryptography to established implementations. No secrets in arguments, logs, search history, configuration or persistent clipboard history. Selio owns clipboard handling; document OS clipboard limitations.
 - Support secure temporary unlocking and automatic locking. Biometric or hardware-backed unlocking where supported and verified. Never store a master passphrase in TOML.
