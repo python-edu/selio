@@ -271,3 +271,30 @@ License: [MIT](LICENSE).
 
 Shared Rust libraries:
 https://github.com/python-edu/rust-common
+
+
+### File picker (first stage)
+
+`selio pick [DIRECTORY]` opens the same Smart file search in caller-owned
+selection mode. It is synchronous, does not open files, and returns only
+confirmed paths via NUL-delimited stdout (native path bytes on Unix, UTF-8
+on Windows). An empty stream means cancellation; errors use a nonzero
+exit status. Use `selio pick --single [DIRECTORY]` for a caller requiring
+one file. Ordinary Files retains its existing behaviour.
+
+Select by click, Ctrl+click/Ctrl+Space, or extend and shrink a range with
+Shift+Up/Down or Shift+click. Space toggles the active file when the list
+has focus (initially, after Up/Down, or after clicking a row). Typing or
+clicking Search returns to text editing, so spaces remain usable in queries. Full-row selection colour, with an underline
+for the active row, avoids checkboxes. Arrow keys move the active row;
+filtering and changing scope preserve explicitly selected paths.
+Enter confirms files or enters the current directory; Ctrl+Enter or the
+Open button confirms the existing file selection from any row. Escape
+first backs out of temporary views, then clears marked files without
+changing the query or scope; with no marked files it cancels the picker.
+Ctrl+D changes location, never deletes a file. Confirmed files
+are revalidated; no file is automatically opened or copied.
+
+Recent and Downloads tabs, system light/dark palette, and the optional
+XDG FileChooser backend will be implemented in later steps. No existing
+system file chooser or global shortcut is changed by this first stage.

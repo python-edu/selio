@@ -239,3 +239,24 @@ links. In Windows PowerShell, compare the catalogue with Get-StartApps,
 Get-AppxPackage -Name 'Microsoft.WindowsTerminal*' and the presence of the
 per-user Microsoft/WindowsApps/wt.exe alias. Check that the Linux list is
 unchanged. Both locked suites and a native Windows launch test are required.
+
+
+### File picker core verification
+
+From a terminal, run `selio pick "$HOME"` with stdout captured by a caller.
+Select two harmless files using Space on list focus, Ctrl+Space, Ctrl+click
+and Shift+Up/Down; toggle the same file off, verify held Space cannot toggle
+repeatedly, and type a multiword query including spaces after clicking Search;
+shrink a range, type another query, and confirm the stored paths with
+Ctrl+Enter. Verify a plain click selects but never opens the file.
+Use the clickable scope header/Ctrl+D and escape without losing selection.
+Enter a directory with Enter; Ctrl+Enter or Open confirms previously
+selected files from any row. Esc with a selection clears all marks while
+keeping the query and scope; a second Esc cancels and stdout is empty.
+Holding Esc must not close after clearing. Ctrl+Q still cancels immediately.
+Repeat with `selio pick --single DIRECTORY`, ensuring at most one file is
+returned. Test spaces and non-ASCII names, and a file removed after
+selection. On Windows check the byte stream via a non-interactive caller
+rather than PowerShell text redirection. Ordinary Files, Apps and
+Passwords behaviour must remain unchanged. No portal installation is
+required for these tests; test both native platforms.

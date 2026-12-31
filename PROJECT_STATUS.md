@@ -201,3 +201,20 @@ fragile. Use independent StartApps, AppsFolder and Terminal manifest sources,
 a known enabled alias fallback, short Windows-only labels and recognized
 setup-action filtering. Windows manual verification is pending; Linux is
 already accepted and its provider is unchanged.
+
+
+## File picker core (native tests pending)
+
+The user accepted the Windows catalogue correction at 163a56b. The Debian
+audit confirmed active xdg-desktop-portal 1.20.3, GTK backend and FileChooser
+version 4; the downloads directory is /home/u1/Pobrane. The user explicitly
+requires Wayland compatibility, system light preference with dark fallback,
+full-row multi-selection (no checkboxes), Files / Recent / Downloads tabs
+and direct file handoff to the caller. Start with a synchronous pick
+protocol and reusable selection state; no system portal changes yet.
+Recent/Downloads, palette and portal integration are next stages.
+
+The Debian core verification passed (75 default and 93 extended tests, plus
+installer smoke test). The user verified range selection and returned paths.
+Follow-up: Escape clears marked files before exiting; Space toggles on list
+focus without breaking multiword search. Native retest pending.

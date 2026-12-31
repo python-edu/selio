@@ -92,6 +92,17 @@ impl Picker {
         if self.application_launch.is_some() { return vec![row("—", "Waiting for system activation")]; }
         let mut lines = Vec::new();
         match self.page {
+            Page::Files if self.pick.is_some() => {
+                lines.push(row("Enter", "Confirm file selection / enter directory"));
+                lines.push(row("Ctrl+Enter", "Confirm selection from any row"));
+                lines.push(row("Shift+Up / Down", "Extend / shrink range"));
+                lines.push(row("Space (list) / Ctrl+Space", "Toggle file"));
+                lines.push(row("Ctrl+click", "Toggle file"));
+                lines.push(row("Click Search / type", "Edit search (spaces allowed)"));
+                lines.push(row("Shift+click", "Select range"));
+                lines.push((self.shortcuts.label(Action::Locations), "Choose location (or click path header)"));
+                lines.push((self.shortcuts.label(Action::Parent), "Parent directory"));
+            }
             Page::Files => {
                 lines.push(row("Enter", "Open file / enter directory"));
                 for (action, description) in [
@@ -122,11 +133,11 @@ impl Picker {
             Page::Settings(CurrentExclusions) => {}
             _ => lines.push(row("Enter", "Select / confirm")),
         }
-        lines.push(row("Esc", if super::direct_escape_quits(self.direct_mode, self.page, false) { "Close picker" } else { "Back / cancel / close" }));
+        lines.push(row("Esc", if self.page == Page::Files && self.pick.is_some() { "Clear selected files / close if none" } else if super::direct_escape_quits(self.direct_mode, self.page, false) { "Close picker" } else { "Back / cancel / close" }));
         if !matches!(self.page, Page::Settings(ManualEditor | AddExclusion)) {
             lines.push(row("Up / Down", "Select result"));
             lines.push(row("Mouse wheel", "Move selection"));
-            lines.push(row("Left click", if self.page == Page::Settings(CurrentExclusions) { "Select directory name" } else { "Activate result" }));
+            lines.push(row("Left click", if self.page == Page::Settings(CurrentExclusions) { "Select directory name" } else if self.page == Page::Files && self.pick.is_some() { "Select file / directory" } else { "Activate result" }));
         }
         lines.extend(text_help(false));
         lines
@@ -170,6 +181,8 @@ impl Picker {
         #[cfg(feature = "password-edit")]
         let delete_label = self.delete_hint_label();
         let row_top = self.row_top();
+        let pick_mode = self.page == Page::Files && self.pick.is_some();
+        let pick_count = self.pick.as_ref().map_or(0, |pick| pick.count());
         let surface = self.surface.as_mut().ok_or("No surface")?;
         surface.resize(w,h).map_err(|e| e.to_string())?;
         let mut buf = surface.buffer_mut().map_err(|e| e.to_string())?;
@@ -216,7 +229,7 @@ impl Picker {
             window_border(&mut buf,w,h);
             return buf.present().map_err(|e| e.to_string());
         }
-        let scope = self.file_root.as_ref().map(|p| format!("Scope: {}", p.display())).unwrap_or_default();
+        let scope = self.file_root.as_ref().map(|p| format!("{}: {}", if pick_mode { "Select files" } else { "Scope" }, p.display())).unwrap_or_default();
         #[cfg(feature = "password-edit")]
         let manage_heading = self.management.heading();
         let heading = if self.page == Page::Files {&scope} else if self.page == Page::Passwords {"Passwords"} else if self.page == Page::Applications {"Applications"} else if self.page == Page::Windows {"Running apps"} else {match self.page {Page::Drives => "Files / Locations",#[cfg(feature = "password-edit")] Page::Manage => &manage_heading,Page::Settings(Root) =>"Set",Page::Settings(Editor) =>"Set / Editor",Page::Settings(ManualEditor) =>"Set / Editor / Manual",Page::Settings(HiddenFiles) =>"Set / Hidden files",Page::Settings(HiddenDirectories) =>"Set / Hidden directories",Page::Settings(Exclusions) =>"Set / Excluded directories",Page::Settings(AddExclusion) =>"Set / Exclusions / Add",Page::Settings(RemoveExclusion) =>"Set / Exclusions / Remove",Page::Settings(UseExclusions) =>"Set / Use exclusions",Page::Settings(CurrentExclusions) =>"Set / Current exclusions",Page::Settings(PasswordManager) =>"Set / Password manager",Page::Settings(RestoreDefaults) =>"Set / Restore all defaults",_=>"Selio"}};
@@ -250,7 +263,7 @@ impl Picker {
         let prompt = Self::query_prompt(self.page);
         text(&mut buf,w,h,font,px(28),px(72),prompt,0xa0a4aa);
         let area = Self::query_area(self.page, font, w);
-        self.query.draw(&mut buf,w,h,font,area,false,self.focused);
+        self.query.draw(&mut buf,w,h,font,area,false,self.focused && !(pick_mode && self.pick.as_ref().is_some_and(|pick| pick.list_focused)));
         let value_x = if values.is_empty() { 0 } else {
             px(28) + self.entries.iter().map(|key| text_width(font,key)).max().unwrap_or(0) + px(24)
         };
@@ -275,7 +288,22 @@ impl Picker {
         for (i,row) in rows.iter().enumerate() {
             let y = px(row_top)+i*px(26);
             let selected = i+self.offset == self.selected;
-            if selected { for line in y..(y+px(26)).min(h) { if w > px(40) { buf[line*w+px(20)..(line+1)*w-px(20)].fill(0x465747); } } }
+            let marked = pick_mode && self.file_rows.get(i+self.offset)
+                .is_some_and(|(path, _)| self.pick.as_ref().is_some_and(|pick| pick.contains(path)));
+            if selected || marked {
+                let fill = if pick_mode && !marked { 0x343b40 } else { 0x465747 };
+                for line in y..(y+px(26)).min(h) {
+                    if w > px(40) { buf[line*w+px(20)..(line+1)*w-px(20)].fill(fill); }
+                }
+                // A thin underline distinguishes the active row from all
+                // selected full-width rows, without a checkbox or indicator.
+                if pick_mode && selected && w > px(40) {
+                    let bottom = (y+px(26)).min(h);
+                    for line in bottom.saturating_sub(px(1).max(1))..bottom {
+                        buf[line*w+px(20)..(line+1)*w-px(20)].fill(0xc5ad78);
+                    }
+                }
+            }
             if self.page == Page::Windows {
                 if let Some(&index) = self.window_rows.get(i + self.offset) {
                     if let Some(target) = self.windows.get(index) {
@@ -321,6 +349,7 @@ impl Picker {
             })
         } else { None };
         let footer = if self.application_launch.is_some() { if self.page == Page::Windows { "Activating window...".into() } else { "Launching application...".into() } } else if !self.error.is_empty() { self.error.clone() }
+        else if pick_mode { format!("{pick_count} selected | {count} results{} | Enter | Esc: {}", if busy { " | Scanning..." } else { "" }, if pick_count > 0 { "clear" } else { "close" }) }
         else { footer_text(self.page, count, self.cached.len(), busy, exclusion_status.map(|(status, _)| status)) };
         let footer_top = h.saturating_sub(px(34));
         if footer_top < h { buf[footer_top*w..(footer_top+1)*w].fill(0x414449); }
@@ -335,6 +364,18 @@ impl Picker {
                 text(&mut buf,w,h,font,x+text_width(font,status),baseline,after,color);
             } else { text(&mut buf,w,h,font,px(20),baseline,&footer,color); }
         } else { text(&mut buf,w,h,font,px(20),baseline,&footer,color); }
+        if pick_mode && w > px(132) {
+            let left = w.saturating_sub(px(132));
+            let right = w.saturating_sub(px(20));
+            if right > left {
+                for line in footer_top.saturating_add(px(3))..h.saturating_sub(px(3)) {
+                    buf[line*w+left..line*w+right].fill(0x465747);
+                }
+                let label = if pick_count > 0 { format!("Open ({pick_count})") } else { "Open".into() };
+                let x = left + (right-left).saturating_sub(text_width(font,&label))/2;
+                text(&mut buf,w,h,font,x,baseline,&label,0xe2e4e6);
+            }
+        }
         #[cfg(feature = "password-edit")]
         if delete_hint {
             let x = super::delete::hint_x(w,font,&delete_label);

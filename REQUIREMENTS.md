@@ -162,3 +162,21 @@ keeping the visible result list bounded.
   one-based row ID, text matches the app name only. Prefer real workspace
   names or indices when supported; provide explicit unknown/group labels
   when a platform cannot expose OS names or numbers.
+
+
+## File picker
+
+- Reuse the Files search, location chooser, hidden-file and exclusion
+  configuration in a separate synchronous selection mode. Confirm one or
+  multiple files back to the caller, never open them. Preserve path identity
+  across filter/scope changes; support anchored range and independent
+  multi-selection, full-row selection without checkboxes. Respect the
+  caller's single-selection constraint. Space toggles in list focus; text
+  editing retains spaces and Ctrl+Space toggles independently. Escape
+  cancels temporary views first, clears a nonempty selection next, and only
+  closes the picker when nothing is marked. Cancellation emits no paths.
+- Add Files / Recent / Downloads tabs and native download-directory
+  resolution, use dark by default unless the system prefers light, with
+  TOML override. Support Linux X11 and Wayland through XDG FileChooser,
+  preserve other portal interfaces and previous backend, and support
+  Windows with an appropriate native integration. macOS remains planned.

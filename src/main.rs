@@ -5,6 +5,22 @@ mod update;
 use std::{env, io};
 
 fn run() -> io::Result<()> {
+    // Pick is a synchronous caller protocol. Never detach it or redirect
+    // stdout: the invoking application is waiting for its selected paths.
+    let native: Vec<_> = env::args_os().skip(1).collect();
+    if native.first().is_some_and(|s| s == "pick") {
+        let mut multiple = true;
+        let mut rest = &native[1..];
+        if rest.first().is_some_and(|s| s == "--single") { multiple = false; rest = &rest[1..]; }
+        if rest.first().is_some_and(|s| s == "--") { rest = &rest[1..]; }
+        let root = match rest {
+            [] => env::current_dir()?,
+            [root] => std::fs::canonicalize(root)?,
+            _ => return Err(io::Error::new(io::ErrorKind::InvalidInput, "Usage: selio pick [--single] [DIRECTORY]")),
+        };
+        if !root.is_dir() { return Err(io::Error::new(io::ErrorKind::InvalidInput, "Pick requires a directory")); }
+        return gui::open_pick(root, multiple);
+    }
     let mut args: Vec<String> = env::args().skip(1).collect();
     if let [flag, text] = args.as_slice() {
         if flag == "--clipboard-owner" { return selio::clipboard::owner(text == "secret"); }
@@ -80,7 +96,7 @@ fn run() -> io::Result<()> {
         [mode, action, entry] if mode == "pass" && action == "copy" => {
             selio::pass::Manager::selected()?.copy(entry)?;
         }
-        _ => return Err(io::Error::new(io::ErrorKind::InvalidInput, "Usage: selio | selio apps | selio windows | selio files [DIRECTORY] | selio pass | selio pass list | selio pass search QUERY | selio pass copy ENTRY")),
+        _ => return Err(io::Error::new(io::ErrorKind::InvalidInput, "Usage: selio | selio pick [--single] [DIRECTORY] | selio apps | selio windows | selio files [DIRECTORY] | selio pass | selio pass list | selio pass search QUERY | selio pass copy ENTRY")),
     }
     Ok(())
 }

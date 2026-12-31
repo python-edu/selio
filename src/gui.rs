@@ -13,6 +13,7 @@ mod editor;
 mod view;
 mod background;
 mod updater;
+mod pick;
 #[cfg(feature = "password-edit")]
 mod management;
 #[cfg(feature = "password-edit")]
@@ -51,6 +52,7 @@ impl SettingsPage {
 }
 
 struct Picker {
+    pick: Option<pick::State>,
     updater: Option<updater::Updater>,
     #[cfg(feature = "password-edit")]
     management: management::Browser,
@@ -165,13 +167,15 @@ impl Picker {
             }
         }
         let handled = self.query.pointer(action, point, area, &font, false);
-        if handled && matches!(action, Pointer::Press(_)) && self.editor_completion.take().is_some() {
-            self.error.clear();
+        if handled && matches!(action, Pointer::Press(_)) {
+            if let Some(pick) = &mut self.pick { pick.list_focused = false; }
+            if self.editor_completion.take().is_some() { self.error.clear(); }
         }
         handled
     }
 
     fn reset_page(&mut self, page: Page) {
+        if let Some(pick) = &mut self.pick { pick.end_range(); pick.list_focused = page == Page::Files; }
         self.page = page;
         self.application_list = None;
         self.applications.clear();
@@ -365,12 +369,56 @@ impl Picker {
         match files_destination(self.saved_files.take(), location) {
             Ok((root, query)) => {
                 self.load_files(root);
-                if !query.is_empty() { self.query.set(query); self.refresh(); }
+                if !query.is_empty() {
+                    self.query.set(query);
+                    if let Some(pick) = &mut self.pick { pick.list_focused = false; }
+                    self.refresh();
+                }
             }
             Err(e) => self.error = crate::diagnostic::message("Operation failed", &e),
         }
     }
+    fn confirm_pick(&mut self, el: &ActiveEventLoop, force: bool) {
+        let row = self.file_rows.get(self.selected).cloned();
+        if !force {
+            if let Some((path, _)) = &row {
+                if path.is_dir() { self.load_files(path.clone()); return; }
+            }
+        }
+        let Some(pick) = &mut self.pick else { return; };
+        match pick.confirm(row.as_ref()) {
+            Ok(true) => el.exit(),
+            Ok(false) => self.error = "Select a file first".into(),
+            Err(e) => self.error = e.to_string(),
+        }
+    }
+
+    fn pick_move(&mut self, next: usize, extend: bool) {
+        if self.file_rows.is_empty() { return; }
+        let from = self.selected.min(self.file_rows.len()-1);
+        let next = next.min(self.file_rows.len()-1);
+        if let Some(pick) = &mut self.pick {
+            pick.list_focused = true;
+            if extend { pick.extend(&self.file_rows, from, next); }
+            else { pick.end_range(); }
+        }
+        self.selected = next;
+    }
+
+    fn pick_click(&mut self, index: usize) {
+        let Some(row) = self.file_rows.get(index) else { return; };
+        let Some(pick) = &mut self.pick else { return; };
+        if self.modifiers == ModifiersState::SHIFT { pick.extend(&self.file_rows, self.selected.min(self.file_rows.len()-1), index); }
+        else if self.modifiers == ModifiersState::CONTROL { pick.toggle(row); }
+        else if self.modifiers.is_empty() { pick.select(row); }
+        else { return; }
+        pick.list_focused = true;
+        self.selected = index;
+        self.error.clear();
+    }
+
     fn activate(&mut self, el: &ActiveEventLoop) {
+        if self.page == Page::Files && self.pick.is_some() { self.confirm_pick(el, false); return; }
         if matches!(self.page, Page::Settings(_)) { self.activate_settings(); return; }
         #[cfg(feature = "password-edit")]
         if self.page == Page::Manage {
@@ -443,7 +491,7 @@ impl ApplicationHandler for Picker {
         if self.window.is_some() {return;}
         let result = (|| -> Result<_,String> {
             let attributes = Window::default_attributes()
-                .with_title("Selio")
+                .with_title(if self.pick.is_some() { "Selio — Select files" } else { "Selio" })
                 .with_min_inner_size(winit::dpi::LogicalSize::new(624.0 * self.gui_scale, 360.0 * self.gui_scale))
                 .with_inner_size(winit::dpi::LogicalSize::new(864.0 * self.gui_scale, 480.0 * self.gui_scale));
             #[cfg(target_os = "linux")]
@@ -518,6 +566,17 @@ impl ApplicationHandler for Picker {
             let temporary = self.help || self.copy_result.is_some() || self.application_launch.is_some();
             #[cfg(feature = "password-edit")]
             let temporary = temporary || self.field.is_some() || self.deletion.is_some();
+            // A marked file set is cancelled before a direct picker exits.
+            // Temporary views (especially Locations) keep their own Escape.
+            if !temporary && self.page == Page::Files && self.focused
+                && event.state == ElementState::Pressed
+                && shortcuts::plain(event, self.modifiers, NamedKey::Escape)
+                && self.pick.as_mut().is_some_and(|pick| pick.clear_selection())
+            {
+                self.error.clear();
+                if let Some(w) = &self.window { w.request_redraw(); }
+                return;
+            }
             if self.focused && event.state == ElementState::Pressed
                 && quit_shortcut(&event.logical_key, self.modifiers, direct_escape_quits(self.direct_mode, self.page, temporary))
             {
@@ -610,6 +669,32 @@ impl ApplicationHandler for Picker {
             WindowEvent::ModifiersChanged(m)=>self.modifiers=m.state(),
             WindowEvent::KeyboardInput{event,is_synthetic,..} if event.state==ElementState::Pressed=>{
                 if !self.focused || is_synthetic || self.modifiers.super_key() { return; }
+                if self.page == Page::Files && self.pick.is_some() {
+                    let movement = match &event.logical_key {
+                        Key::Named(NamedKey::ArrowUp) => Some(self.selected.saturating_sub(1)),
+                        Key::Named(NamedKey::ArrowDown) => Some(self.selected.saturating_add(1)),
+                        _ => None,
+                    };
+                    let handled = if let Some(next) = movement.filter(|_| self.modifiers.is_empty() || self.modifiers == ModifiersState::SHIFT) {
+                        self.pick_move(next, self.modifiers.shift_key()); true
+                    } else if (self.modifiers.is_empty() || self.modifiers == ModifiersState::CONTROL)
+                        && self.pick.as_ref().is_some_and(|pick| pick.space_toggles(self.modifiers == ModifiersState::CONTROL))
+                        && (matches!(&event.logical_key, Key::Character(c) if c.as_str() == " ")
+                            || event.logical_key == Key::Named(NamedKey::Space)
+                            || event.physical_key == winit::keyboard::PhysicalKey::Code(winit::keyboard::KeyCode::Space)) {
+                        if !event.repeat {
+                            if let (Some(pick), Some(row)) = (&mut self.pick, self.file_rows.get(self.selected)) {
+                                pick.toggle(row);
+                                pick.list_focused = true;
+                                self.error.clear();
+                            }
+                        }
+                        true
+                    } else if self.modifiers == ModifiersState::CONTROL && event.logical_key == Key::Named(NamedKey::Enter) {
+                        if !event.repeat { self.confirm_pick(el, true); } true
+                    } else { false };
+                    if handled { if let Some(w) = &self.window { w.request_redraw(); } return; }
+                }
                 if matches!(self.page, Page::Applications | Page::Windows)
                     && shortcuts::plain(&event,self.modifiers,NamedKey::Tab) {
                     if !event.repeat { self.switch_app_page(); }
@@ -633,10 +718,12 @@ impl ApplicationHandler for Picker {
                 match self.query.key(&event, self.modifiers, Input::Query, false) {
                     Ok(Effect::Ignored) => {}
                     Ok(effect) => {
+                        if let Some(pick) = &mut self.pick { pick.list_focused = false; }
                         if self.editor_completion.take().is_some() || effect == Effect::Changed {
                             self.error.clear();
                         }
                         if effect == Effect::Changed {
+                            if let Some(pick) = &mut self.pick { pick.end_range(); }
                             self.selected = 0; self.offset = 0; self.refresh();
                         }
                         if let Some(w)=&self.window {w.request_redraw();} return;
@@ -653,6 +740,7 @@ impl ApplicationHandler for Picker {
                             Action::Locations => self.show_drives(),
                             Action::Parent => self.parent_scope(),
                             Action::CopyPath => {
+                                if self.pick.is_some() { return; }
                                 if let Some(path) = self.file_rows.get(self.selected).map(|(path, _)| path) {
                                     match selio::files::copy_path(path) {
                                         Ok(()) => el.exit(),
@@ -661,6 +749,7 @@ impl ApplicationHandler for Picker {
                                 }
                             }
                             Action::OpenSystem => {
+                                if self.pick.is_some() { return; }
                                 if let Some(path) = self.file_rows.get(self.selected).map(|(path, _)| path) {
                                     match selio::files::open_system(path) {
                                         Ok(()) => el.exit(),
@@ -754,10 +843,30 @@ impl ApplicationHandler for Picker {
                         }
                     }
                 }
+                if self.page == Page::Files && self.pick.is_some() {
+                    if let Some(w) = &self.window {
+                        let size = w.inner_size();
+                        let x = self.mouse.0;
+                        let y = self.mouse.1;
+                        if x >= f64::from(size.width) - 132.0*scale && x < f64::from(size.width) - 20.0*scale
+                            && y >= f64::from(size.height) - 31.0*scale && y < f64::from(size.height) - 3.0*scale {
+                            self.confirm_pick(el, true);
+                            if let Some(w) = &self.window { w.request_redraw(); }
+                            return;
+                        }
+                    }
+                }
                 let top = (self.row_top() as f64 * scale).round();
-                if !self.help && self.mouse.1>=top {let row=((self.mouse.1-top)/(26.0 * scale).round().max(1.0)) as usize; if row<self.visible() && row+self.offset<self.cached.len(){self.selected=row+self.offset;self.activate(el);}}
+                if !self.help && self.mouse.1>=top {
+                    let row=((self.mouse.1-top)/(26.0 * scale).round().max(1.0)) as usize;
+                    if row<self.visible() && row+self.offset<self.cached.len(){
+                        let index = row+self.offset;
+                        if self.page == Page::Files && self.pick.is_some() { self.pick_click(index); }
+                        else { self.selected=index; self.activate(el); }
+                    }
+                }
             },
-            WindowEvent::MouseWheel{delta,..}=>{if self.help {return;} let y=match delta{MouseScrollDelta::LineDelta(_,y)=>y as f64,MouseScrollDelta::PixelDelta(p)=>p.y/(26.0 * self.window.as_ref().map_or(1.0, |w| w.scale_factor() * self.gui_scale)).round().max(1.0)};if y>0.0{self.selected=self.selected.saturating_sub(y.ceil() as usize);}else{self.selected=self.selected.saturating_add((-y).ceil() as usize);}},
+            WindowEvent::MouseWheel{delta,..}=>{if self.help {return;} if let Some(pick) = &mut self.pick { pick.end_range(); pick.list_focused = self.page == Page::Files; } let y=match delta{MouseScrollDelta::LineDelta(_,y)=>y as f64,MouseScrollDelta::PixelDelta(p)=>p.y/(26.0 * self.window.as_ref().map_or(1.0, |w| w.scale_factor() * self.gui_scale)).round().max(1.0)};if y>0.0{self.selected=self.selected.saturating_sub(y.ceil() as usize);}else{self.selected=self.selected.saturating_add((-y).ceil() as usize);}},
             _=>{}
         }
         if let Some(w)=&self.window {w.request_redraw();}
@@ -799,22 +908,28 @@ fn menu_entries() -> Vec<String> {
     vec!["Passwords".into(), "Files".into(), "Applications".into(), "Running apps".into(), #[cfg(feature = "password-edit")] "Manage passwords".into(), "Set".into()]
 }
 pub fn open(passwords:bool, files:Option<PathBuf>)->io::Result<()> {
-    open_impl(passwords, files, None, None)
+    open_impl(passwords, files, None, None, None).map(|_| ())
 }
 
 pub fn open_update_result(status: &str, version: &str) -> io::Result<()> {
-    open_impl(false, None, Some((status, version)), None)
+    open_impl(false, None, Some((status, version)), None, None).map(|_| ())
 }
 
 pub fn open_applications() -> io::Result<()> {
-    open_impl(false, None, None, Some(Page::Applications))
+    open_impl(false, None, None, Some(Page::Applications), None).map(|_| ())
 }
 
 pub fn open_windows() -> io::Result<()> {
-    open_impl(false, None, None, Some(Page::Windows))
+    open_impl(false, None, None, Some(Page::Windows), None).map(|_| ())
 }
 
-fn open_impl(passwords:bool, files:Option<PathBuf>, update_result: Option<(&str, &str)>, apps: Option<Page>)->io::Result<()> {
+pub fn open_pick(root: PathBuf, multiple: bool) -> io::Result<()> {
+    let paths = open_impl(false, Some(root), None, None, Some(pick::State::new(multiple)))?;
+    if let Some(paths) = paths { pick::write_paths(io::stdout().lock(), &paths)?; }
+    Ok(())
+}
+
+fn open_impl(passwords:bool, files:Option<PathBuf>, update_result: Option<(&str, &str)>, apps: Option<Page>, pick: Option<pick::State>)->io::Result<Option<Vec<PathBuf>>> {
     let paths=["/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf","/usr/share/fonts/TTF/DejaVuSans.ttf","/usr/share/fonts/dejavu-sans-fonts/DejaVuSans.ttf","C:/Windows/Fonts/segoeui.ttf"];
     let bytes=std::env::var_os("SELIO_FONT").and_then(|p|std::fs::read(p).ok()).or_else(||paths.iter().find_map(|p|std::fs::read(p).ok())).ok_or_else(||io::Error::other("Set SELIO_FONT to a local TrueType font"))?;
     let font=Font::from_bytes(bytes,FontSettings::default()).map_err(io::Error::other)?;
@@ -829,14 +944,14 @@ fn open_impl(passwords:bool, files:Option<PathBuf>, update_result: Option<(&str,
             (shortcuts::Bindings::default(), true)
         }
     };
-    let mut picker=Picker{updater:None,gui_scale,shortcuts,shortcut_warning,help_offset:0,#[cfg(feature = "password-edit")] management:Default::default(),#[cfg(feature = "password-edit")] field:None,#[cfg(feature = "password-edit")] deletion:None,window:None,surface:None,font,fatal_error:None,manager:None,password_list:None,application_list:None,application_launch:None,applications:Vec::new(),application_rows:Vec::new(),window_list:None,windows:Vec::new(),window_rows:Vec::new(),window_discovery_error:None,default_editor:"System default".into(),copy_result:None,entries:menu_entries(),query:TextEdit::default(),selected:0,offset:0,mouse:(0.0,0.0),error:String::new(),page:Page::Menu,direct_mode:passwords || files.is_some() || apps.is_some(),editors:Default::default(),editor_completion:None,file_root:None,saved_files:None,modifiers:ModifiersState::empty(),focused:false,help:false,search:None,search_settings:None,compiled_search:None,generation:0,search_busy:false,count:0,cached:Vec::new(),file_rows:Vec::new()};
+    let mut picker=Picker{pick,updater:None,gui_scale,shortcuts,shortcut_warning,help_offset:0,#[cfg(feature = "password-edit")] management:Default::default(),#[cfg(feature = "password-edit")] field:None,#[cfg(feature = "password-edit")] deletion:None,window:None,surface:None,font,fatal_error:None,manager:None,password_list:None,application_list:None,application_launch:None,applications:Vec::new(),application_rows:Vec::new(),window_list:None,windows:Vec::new(),window_rows:Vec::new(),window_discovery_error:None,default_editor:"System default".into(),copy_result:None,entries:menu_entries(),query:TextEdit::default(),selected:0,offset:0,mouse:(0.0,0.0),error:String::new(),page:Page::Menu,direct_mode:passwords || files.is_some() || apps.is_some(),editors:Default::default(),editor_completion:None,file_root:None,saved_files:None,modifiers:ModifiersState::empty(),focused:false,help:false,search:None,search_settings:None,compiled_search:None,generation:0,search_busy:false,count:0,cached:Vec::new(),file_rows:Vec::new()};
     picker.refresh();
     if passwords {picker.load();}
     match apps { Some(Page::Applications) => picker.load_applications(), Some(Page::Windows) => picker.load_windows(), _ => {} }
     if let Some(root) = files {picker.load_files(root);}
     if let Some((status, version)) = update_result { picker.open_update_result(status, version); }
     EventLoop::new().map_err(|e|io::Error::other(e.to_string()))?.run_app(&mut picker).map_err(|e|io::Error::other(e.to_string()))?;
-    match picker.fatal_error.take() { Some(error) => Err(io::Error::other(error)), None => Ok(()) }
+    match picker.fatal_error.take() { Some(error) => Err(io::Error::other(error)), None => Ok(picker.pick.take().and_then(|state| state.accepted)) }
 }
 
 #[cfg(test)]

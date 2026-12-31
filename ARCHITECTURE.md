@@ -195,3 +195,18 @@ the enabled Terminal execution alias are fallbacks. The alias is resolved
 only at its known per-user path, not through arbitrary PATH discovery.
 Windows-only presentation compacts long labels and excludes recognized
 administrative setup links; Linux discovery and the updater are unchanged.
+
+
+The synchronous pick CLI reuses the GUI Files page and search worker, with
+an isolated caller-owned selection state in gui/pick.rs. Selection uses
+native PathBuf identity instead of row indices; range anchors follow
+identity during result reordering. The accepted path vector is returned
+after the event loop exits, with a NUL-delimited stdout protocol separate
+from diagnostics. The direct pick process never detaches or opens a selected
+file. This core is independent of window-manager APIs; a later XDG portal
+backend will consume the protocol without replacing other portal interfaces.
+
+The picker owns a list/search focus flag for Space dispatch. Arrow movement
+and row clicks focus the list; typing and search clicks focus the query.
+The root Escape handler clears the selection and anchor before guarded exit,
+without disturbing the temporary-view cancellation ordering.
