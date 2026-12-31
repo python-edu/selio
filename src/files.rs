@@ -94,6 +94,45 @@ fn scan_with_options_cancel(root: &Path, output: SyncSender<(PathBuf, EntryKind)
     }
 }
 
+// Windows canonicalize() can add a verbatim prefix, while Known Folders
+// and Recent links normally return ordinary drive paths. Recognize this
+// representation difference without folding case-sensitive directory names.
+#[cfg(windows)]
+pub fn normalized_windows_path(path: &Path) -> PathBuf {
+    use std::path::{Component, Prefix};
+    let mut parts = path.components();
+    match parts.next() {
+        Some(Component::Prefix(prefix)) => match prefix.kind() {
+            Prefix::VerbatimDisk(letter) => {
+                let mut normal = PathBuf::from(format!("{}:\\", letter as char));
+                for part in parts { if part != Component::RootDir { normal.push(part.as_os_str()); } }
+                normal
+            }
+            Prefix::VerbatimUNC(server, share) => {
+                let mut prefix = std::ffi::OsString::from(r"\\");
+                prefix.push(server);
+                prefix.push(r"\");
+                prefix.push(share);
+                prefix.push(r"\");
+                let mut normal = PathBuf::from(prefix);
+                for part in parts { if part != Component::RootDir { normal.push(part.as_os_str()); } }
+                normal
+            }
+            _ => path.to_path_buf(),
+        },
+        _ => path.to_path_buf(),
+    }
+}
+
+/// Human-readable file label. Never use this for opening or returning paths:
+/// verbatim Windows paths retain their original semantics in PathBuf.
+pub fn display_path(path: &Path) -> String {
+    #[cfg(windows)]
+    { normalized_windows_path(path).to_string_lossy().into_owned() }
+    #[cfg(not(windows))]
+    { path.to_string_lossy().into_owned() }
+}
+
 pub fn home() -> io::Result<PathBuf> {
     rust_common_filesystem::home_dir().ok_or_else(|| io::Error::other("Home directory unavailable"))
 }
@@ -217,6 +256,22 @@ pub fn copy_path(path: &Path) -> io::Result<()> {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(windows)]
+    #[test]
+    fn display_path_hides_only_standard_verbatim_prefixes() {
+        assert_eq!(display_path(Path::new(r"\\?\C:\Users\BH")), r"C:\Users\BH");
+        assert_eq!(display_path(Path::new(r"\\?\UNC\server\share\folder")), r"\\server\share\folder");
+        assert_eq!(display_path(Path::new(r"C:\Users\BH")), r"C:\Users\BH");
+        let volume = r"\\?\Volume{01234567-89ab-cdef-0123-456789abcdef}\file.txt";
+        assert_eq!(display_path(Path::new(volume)), volume);
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn display_path_preserves_unix_label() {
+        assert_eq!(display_path(Path::new("/home/u1/Pobrane")), "/home/u1/Pobrane");
+    }
+
     use super::*;
     #[test]
     fn linux_mount_locations() {

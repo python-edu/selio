@@ -226,3 +226,8 @@ Linux selection fix passed 77/95 tests; Windows confirmed 76/93 tests
 and installation at 4417d02. Add File/Recent/Downloads sources, shared
 query and selection, native directory detection and timestamp-ordered
 Recent. Palette and OS chooser integration remain outstanding.
+
+Windows picker tabs were confirmed by the user at 656684f (80/97 tests).
+The Files header exposed the technical verbatim path prefix. Normalize
+standard Windows drive/UNC labels for presentation only, retaining the
+original native paths for file operations and caller output. Retest pending.

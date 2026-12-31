@@ -278,3 +278,7 @@ Files; returning to Downloads restores its native root. Verify result
 paths are returned once (including Windows verbatim vs ordinary drive
 paths), no external file opening, and no new system portal registration.
 The existing locked quick-xml version is a Linux-only direct dependency.
+
+Verify that the Windows file scope header and Recent labels use ordinary drive
+and UNC notation without a verbatim prefix. Actual selected native paths
+remain unchanged (including extended-length paths).

@@ -64,7 +64,7 @@ fn run_recent(settings: Settings, state: State, scan_cancel: Arc<AtomicBool>) {
         Err(e) => (vec![], e.to_string()),
     };
     let entries: Vec<_> = paths.into_iter().map(|p| (p, EntryKind::File)).collect();
-    let labels: Vec<_> = entries.iter().map(|(p, _)| p.to_string_lossy().into_owned()).collect();
+    let labels: Vec<_> = entries.iter().map(|(p, _)| crate::files::display_path(p)).collect();
     let mut previous = u64::MAX;
     loop {
         let (generation, text, cancel) = {

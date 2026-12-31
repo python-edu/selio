@@ -232,7 +232,7 @@ impl Picker {
             window_border(&mut buf,w,h);
             return buf.present().map_err(|e| e.to_string());
         }
-        let scope = self.file_root.as_ref().map(|p| format!("{}: {}", if pick_mode { "Select files" } else { "Scope" }, p.display())).unwrap_or_default();
+        let scope = self.file_root.as_ref().map(|p| format!("{}: {}", if pick_mode { "Select files" } else { "Scope" }, selio::files::display_path(p))).unwrap_or_default();
         #[cfg(feature = "password-edit")]
         let manage_heading = self.management.heading();
         let heading = if self.page == Page::Files {&scope} else if self.page == Page::Passwords {"Passwords"} else if self.page == Page::Applications {"Applications"} else if self.page == Page::Windows {"Running apps"} else {match self.page {Page::Drives => "Files / Locations",#[cfg(feature = "password-edit")] Page::Manage => &manage_heading,Page::Settings(Root) =>"Set",Page::Settings(Editor) =>"Set / Editor",Page::Settings(ManualEditor) =>"Set / Editor / Manual",Page::Settings(HiddenFiles) =>"Set / Hidden files",Page::Settings(HiddenDirectories) =>"Set / Hidden directories",Page::Settings(Exclusions) =>"Set / Excluded directories",Page::Settings(AddExclusion) =>"Set / Exclusions / Add",Page::Settings(RemoveExclusion) =>"Set / Exclusions / Remove",Page::Settings(UseExclusions) =>"Set / Use exclusions",Page::Settings(CurrentExclusions) =>"Set / Current exclusions",Page::Settings(PasswordManager) =>"Set / Password manager",Page::Settings(RestoreDefaults) =>"Set / Restore all defaults",_=>"Selio"}};
@@ -282,7 +282,7 @@ impl Picker {
         if h >= px(48) { buf[px(46)*w..px(48)*w].fill(0x494c50); }
         if pick_mode {
             let scope = if pick_tab == Some(super::pick::Tab::Recent) { "System recent file history".to_owned() }
-                else { self.file_root.as_ref().map(|p| p.display().to_string()).unwrap_or_else(|| "Location unavailable".into()) };
+                else { self.file_root.as_ref().map(|p| selio::files::display_path(p)).unwrap_or_else(|| "Location unavailable".into()) };
             let scope = fit_column(font,&scope,w.saturating_sub(px(40)));
             text(&mut buf,w,h,font,px(20),px(67),&scope,0xc5ad78);
         }

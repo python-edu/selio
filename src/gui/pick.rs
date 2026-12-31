@@ -18,40 +18,10 @@ impl Tab {
     }
 }
 
-// Windows canonicalize() can add a verbatim prefix, while Known Folders
-// and Recent links normally return ordinary drive paths. Recognize this
-// representation difference without folding case-sensitive directory names.
-#[cfg(windows)]
-fn normalized_windows_path(path: &Path) -> PathBuf {
-    use std::path::{Component, Prefix};
-    let mut parts = path.components();
-    match parts.next() {
-        Some(Component::Prefix(prefix)) => match prefix.kind() {
-            Prefix::VerbatimDisk(letter) => {
-                let mut normal = PathBuf::from(format!("{}:\\", letter as char));
-                for part in parts { if part != Component::RootDir { normal.push(part.as_os_str()); } }
-                normal
-            }
-            Prefix::VerbatimUNC(server, share) => {
-                let mut prefix = std::ffi::OsString::from(r"\\");
-                prefix.push(server);
-                prefix.push(r"\");
-                prefix.push(share);
-                prefix.push(r"\");
-                let mut normal = PathBuf::from(prefix);
-                for part in parts { if part != Component::RootDir { normal.push(part.as_os_str()); } }
-                normal
-            }
-            _ => path.to_path_buf(),
-        },
-        _ => path.to_path_buf(),
-    }
-}
-
 fn same_path(a: &Path, b: &Path) -> bool {
     if a == b { return true; }
     #[cfg(windows)]
-    { normalized_windows_path(a) == normalized_windows_path(b) }
+    { selio::files::normalized_windows_path(a) == selio::files::normalized_windows_path(b) }
     #[cfg(not(windows))]
     { false }
 }
