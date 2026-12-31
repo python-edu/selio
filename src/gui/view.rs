@@ -93,6 +93,7 @@ impl Picker {
         let mut lines = Vec::new();
         match self.page {
             Page::Files if self.pick.is_some() => {
+                lines.push(row("Tab / Shift+Tab", "Files / Recent / Downloads"));
                 lines.push(row("Enter", "Confirm file selection / enter directory"));
                 lines.push(row("Ctrl+Enter", "Confirm selection from any row"));
                 lines.push(row("Shift+Up / Down", "Extend / shrink range"));
@@ -182,6 +183,8 @@ impl Picker {
         let delete_label = self.delete_hint_label();
         let row_top = self.row_top();
         let pick_mode = self.page == Page::Files && self.pick.is_some();
+        let pick_tab = self.pick.as_ref().map(|pick| pick.tab);
+        let scope_shift = self.pick_scope_height();
         let pick_count = self.pick.as_ref().map_or(0, |pick| pick.count());
         let surface = self.surface.as_mut().ok_or("No surface")?;
         surface.resize(w,h).map_err(|e| e.to_string())?;
@@ -234,7 +237,25 @@ impl Picker {
         let manage_heading = self.management.heading();
         let heading = if self.page == Page::Files {&scope} else if self.page == Page::Passwords {"Passwords"} else if self.page == Page::Applications {"Applications"} else if self.page == Page::Windows {"Running apps"} else {match self.page {Page::Drives => "Files / Locations",#[cfg(feature = "password-edit")] Page::Manage => &manage_heading,Page::Settings(Root) =>"Set",Page::Settings(Editor) =>"Set / Editor",Page::Settings(ManualEditor) =>"Set / Editor / Manual",Page::Settings(HiddenFiles) =>"Set / Hidden files",Page::Settings(HiddenDirectories) =>"Set / Hidden directories",Page::Settings(Exclusions) =>"Set / Excluded directories",Page::Settings(AddExclusion) =>"Set / Exclusions / Add",Page::Settings(RemoveExclusion) =>"Set / Exclusions / Remove",Page::Settings(UseExclusions) =>"Set / Use exclusions",Page::Settings(CurrentExclusions) =>"Set / Current exclusions",Page::Settings(PasswordManager) =>"Set / Password manager",Page::Settings(RestoreDefaults) =>"Set / Restore all defaults",_=>"Selio"}};
         let split = if self.page == Page::Files { heading.find(": ").map(|i| i+2) } else { heading.rfind(" / ").map(|i| i+3) };
-        if matches!(self.page, Page::Applications | Page::Windows) {
+        if pick_mode {
+            let positions = super::pick_tab_positions(font);
+            for (index, (tab, start, width)) in positions.into_iter().enumerate() {
+                let active = pick_tab == Some(tab);
+                let color = if active { 0xffaa50 } else { 0xa0a4aa };
+                header_text(&mut buf,w,h,font,start,tab.label(),color);
+                if active {
+                    for y in px(39)..px(41).min(h) {
+                        buf[y*w+start.min(w)..y*w+(start+width).min(w)].fill(color);
+                    }
+                }
+                if index < 2 {
+                    let divider = (start + width + px(18)).min(w);
+                    if divider < w {
+                        for y in px(13)..px(34).min(h) { buf[y*w+divider] = 0x55595f; }
+                    }
+                }
+            }
+        } else if matches!(self.page, Page::Applications | Page::Windows) {
             let (left, second) = super::app_tab_positions(font);
             let first_width = text_width_at(font,"Applications",19.0);
             let second_width = text_width_at(font,"Running apps",19.0);
@@ -259,10 +280,16 @@ impl Picker {
         text(&mut buf,w,h,font,hint_x,px(31),hint,0xaaaaaa);
 
         if h >= px(48) { buf[px(46)*w..px(48)*w].fill(0x494c50); }
-        if w > px(40) { for y in px(52)..px(80).min(h) { buf[y*w+px(20)..(y+1)*w-px(20)].fill(0x2b2e33); } }
+        if pick_mode {
+            let scope = if pick_tab == Some(super::pick::Tab::Recent) { "System recent file history".to_owned() }
+                else { self.file_root.as_ref().map(|p| p.display().to_string()).unwrap_or_else(|| "Location unavailable".into()) };
+            let scope = fit_column(font,&scope,w.saturating_sub(px(40)));
+            text(&mut buf,w,h,font,px(20),px(67),&scope,0xc5ad78);
+        }
+        if w > px(40) { for y in px(52+scope_shift)..px(80+scope_shift).min(h) { buf[y*w+px(20)..(y+1)*w-px(20)].fill(0x2b2e33); } }
         let prompt = Self::query_prompt(self.page);
-        text(&mut buf,w,h,font,px(28),px(72),prompt,0xa0a4aa);
-        let area = Self::query_area(self.page, font, w);
+        text(&mut buf,w,h,font,px(28),px(72+scope_shift),prompt,0xa0a4aa);
+        let area = Self::query_area(self.page, font, w, scope_shift);
         self.query.draw(&mut buf,w,h,font,area,false,self.focused && !(pick_mode && self.pick.as_ref().is_some_and(|pick| pick.list_focused)));
         let value_x = if values.is_empty() { 0 } else {
             px(28) + self.entries.iter().map(|key| text_width(font,key)).max().unwrap_or(0) + px(24)
@@ -349,7 +376,7 @@ impl Picker {
             })
         } else { None };
         let footer = if self.application_launch.is_some() { if self.page == Page::Windows { "Activating window...".into() } else { "Launching application...".into() } } else if !self.error.is_empty() { self.error.clone() }
-        else if pick_mode { format!("{pick_count} selected | {count} results{} | Enter | Esc: {}", if busy { " | Scanning..." } else { "" }, if pick_count > 0 { "clear" } else { "close" }) }
+        else if pick_mode { format!("{pick_count} selected | {count} results{} | Tab | Esc: {}", if busy { " | Scanning..." } else { "" }, if pick_count > 0 { "clear" } else { "close" }) }
         else { footer_text(self.page, count, self.cached.len(), busy, exclusion_status.map(|(status, _)| status)) };
         let footer_top = h.saturating_sub(px(34));
         if footer_top < h { buf[footer_top*w..(footer_top+1)*w].fill(0x414449); }

@@ -5,7 +5,61 @@ use selio::files::EntryKind;
 
 pub(super) type Row = (PathBuf, EntryKind);
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum Tab { Files, Recent, Downloads }
+impl Tab {
+    pub(super) const ALL: [Self; 3] = [Self::Files, Self::Recent, Self::Downloads];
+    pub(super) fn label(self) -> &'static str {
+        match self { Self::Files => "Files", Self::Recent => "Recent", Self::Downloads => "Downloads" }
+    }
+    pub(super) fn next(self, reverse: bool) -> Self {
+        let index = Self::ALL.iter().position(|&t| t == self).unwrap();
+        Self::ALL[(index + if reverse { 2 } else { 1 }) % 3]
+    }
+}
+
+// Windows canonicalize() can add a verbatim prefix, while Known Folders
+// and Recent links normally return ordinary drive paths. Recognize this
+// representation difference without folding case-sensitive directory names.
+#[cfg(windows)]
+fn normalized_windows_path(path: &Path) -> PathBuf {
+    use std::path::{Component, Prefix};
+    let mut parts = path.components();
+    match parts.next() {
+        Some(Component::Prefix(prefix)) => match prefix.kind() {
+            Prefix::VerbatimDisk(letter) => {
+                let mut normal = PathBuf::from(format!("{}:\\", letter as char));
+                for part in parts { if part != Component::RootDir { normal.push(part.as_os_str()); } }
+                normal
+            }
+            Prefix::VerbatimUNC(server, share) => {
+                let mut prefix = std::ffi::OsString::from(r"\\");
+                prefix.push(server);
+                prefix.push(r"\");
+                prefix.push(share);
+                prefix.push(r"\");
+                let mut normal = PathBuf::from(prefix);
+                for part in parts { if part != Component::RootDir { normal.push(part.as_os_str()); } }
+                normal
+            }
+            _ => path.to_path_buf(),
+        },
+        _ => path.to_path_buf(),
+    }
+}
+
+fn same_path(a: &Path, b: &Path) -> bool {
+    if a == b { return true; }
+    #[cfg(windows)]
+    { normalized_windows_path(a) == normalized_windows_path(b) }
+    #[cfg(not(windows))]
+    { false }
+}
+
 pub(super) struct State {
+    pub(super) tab: Tab,
+    pub(super) files_root: Option<PathBuf>,
+    pub(super) source_error: Option<String>,
     pub(super) multiple: bool,
     pub(super) list_focused: bool,
     paths: Vec<PathBuf>,
@@ -16,10 +70,10 @@ pub(super) struct State {
 
 impl State {
     pub(super) fn new(multiple: bool) -> Self {
-        Self { multiple, list_focused: true, paths: vec![], anchor: None, base: None, accepted: None }
+        Self { tab: Tab::Files, files_root: None, source_error: None, multiple, list_focused: true, paths: vec![], anchor: None, base: None, accepted: None }
     }
 
-    pub(super) fn contains(&self, path: &Path) -> bool { self.paths.iter().any(|p| p.as_path() == path) }
+    pub(super) fn contains(&self, path: &Path) -> bool { self.paths.iter().any(|p| same_path(p, path)) }
     pub(super) fn count(&self) -> usize { self.paths.len() }
 
     /// Escape clears the marked files before the root picker can close.
@@ -56,7 +110,7 @@ impl State {
         self.end_range();
         self.anchor = Some(row.0.clone());
         if !Self::selectable(row) { return; }
-        if let Some(index) = self.paths.iter().position(|p| p == &row.0) {
+        if let Some(index) = self.paths.iter().position(|p| same_path(p, &row.0)) {
             self.paths.remove(index);
         } else {
             if !self.multiple { self.paths.clear(); }
@@ -67,7 +121,7 @@ impl State {
     pub(super) fn extend(&mut self, rows: &[Row], from: usize, to: usize) {
         if !self.multiple { if let Some(row) = rows.get(to) { self.select(row); } return; }
         let (Some(start), Some(_)) = (rows.get(from), rows.get(to)) else { return; };
-        let index = self.anchor.as_ref().and_then(|path| rows.iter().position(|r| &r.0 == path));
+        let index = self.anchor.as_ref().and_then(|path| rows.iter().position(|r| same_path(&r.0, path)));
         let anchor = match index {
             Some(index) => index,
             None => {
@@ -122,6 +176,21 @@ pub(crate) fn write_paths(mut output: impl Write, paths: &[PathBuf]) -> io::Resu
 mod tests {
     use super::*;
     fn row(name: &str) -> Row { (PathBuf::from(name), EntryKind::File) }
+    #[cfg(windows)]
+    #[test]
+    fn windows_verbatim_paths_match_native_sources() {
+        assert!(same_path(Path::new(r"\\?\C:\Users\test\file.txt"), Path::new(r"C:\Users\test\file.txt")));
+        assert!(same_path(Path::new(r"\\?\UNC\server\share\file.txt"), Path::new(r"\\server\share\file.txt")));
+    }
+
+    #[test]
+    fn tab_cycles_in_both_directions() {
+        assert_eq!(Tab::Files.next(false), Tab::Recent);
+        assert_eq!(Tab::Recent.next(false), Tab::Downloads);
+        assert_eq!(Tab::Downloads.next(false), Tab::Files);
+        assert_eq!(Tab::Files.next(true), Tab::Downloads);
+    }
+
     #[test]
     fn escape_clears_all_paths_and_resets_range() {
         let rows = [row("a"), row("b"), row("c")];

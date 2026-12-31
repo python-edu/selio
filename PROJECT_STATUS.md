@@ -218,3 +218,11 @@ The Debian core verification passed (75 default and 93 extended tests, plus
 installer smoke test). The user verified range selection and returned paths.
 Follow-up: Escape clears marked files before exiting; Space toggles on list
 focus without breaking multiword search. Native retest pending.
+
+
+## File picker tabs (pending native verification)
+
+Linux selection fix passed 77/95 tests; Windows confirmed 76/93 tests
+and installation at 4417d02. Add File/Recent/Downloads sources, shared
+query and selection, native directory detection and timestamp-ordered
+Recent. Palette and OS chooser integration remain outstanding.

@@ -260,3 +260,21 @@ selection. On Windows check the byte stream via a non-interactive caller
 rather than PowerShell text redirection. Ordinary Files, Apps and
 Passwords behaviour must remain unchanged. No portal installation is
 required for these tests; test both native platforms.
+
+
+### Picker source tabs
+On Debian verify that Downloads displays the result of `xdg-user-dir DOWNLOAD`
+and on Windows verify a redirected Downloads Known Folder. No path is
+hardcoded to the user's language. Test an unavailable/disabled download
+directory with a disposable XDG configuration; Files and Recent must remain
+available. Open harmless documents with a history-aware application or
+Explorer, then verify Recent (most recently opened first without a query).
+Linux may have no XBEL history; this is a valid empty result. Check that
+stale records, web URLs, credential directories and hidden/excluded paths
+do not appear. Test Tab/Shift+Tab and mouse tabs, path header/Ctrl+D then Esc
+from each tab, query persistence and selecting files from multiple tabs.
+Entering a Downloads subdirectory or choosing a location must switch to
+Files; returning to Downloads restores its native root. Verify result
+paths are returned once (including Windows verbatim vs ordinary drive
+paths), no external file opening, and no new system portal registration.
+The existing locked quick-xml version is a Linux-only direct dependency.

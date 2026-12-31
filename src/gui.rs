@@ -27,6 +27,7 @@ use background::{PasswordList, ApplicationList, WindowList, ListJob};
 const HEADER_EXTRA: usize = 14;
 const ROW_TOP: usize = 74 + HEADER_EXTRA;
 const WINDOW_COLUMNS_HEIGHT: usize = 26;
+const PICK_SCOPE_HEIGHT: usize = 26;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Page { Menu, Files, Drives, Passwords, Applications, Windows, Settings(SettingsPage), #[cfg(feature = "password-edit")] Manage }
@@ -145,23 +146,24 @@ impl Picker {
         }
     }
 
-    fn query_area(page: Page, font: &render::ScaledFont, width: usize) -> Area {
+    fn query_area(page: Page, font: &render::ScaledFont, width: usize, shift: usize) -> Area {
         let prompt = Self::query_prompt(page);
         let px = |n: f32| (n * font.scale).round() as usize;
         Area { left: px(28.0) + render::text_width(font, prompt), right: width.saturating_sub(px(28.0)),
-            top: px(54.0), row_height: px(24.0).max(1), baseline: px(18.0), rows: 1 }
+            top: px((54 + shift) as f32), row_height: px(24.0).max(1), baseline: px(18.0), rows: 1 }
     }
 
     fn query_pointer(&mut self, action: Pointer) -> bool {
         if self.help || self.copy_result.is_some() { return false; }
         let Some(window) = &self.window else { return false; };
         let font = render::ScaledFont { font: &self.font, scale: (window.scale_factor()*self.gui_scale) as f32 };
-        let area = Self::query_area(self.page, &font, window.inner_size().width as usize);
+        let shift = self.pick_scope_height();
+        let area = Self::query_area(self.page, &font, window.inner_size().width as usize, shift);
         let mut point = self.mouse;
         if matches!(action, Pointer::Press(_)) {
             let px = |n: f32| (n*font.scale).round() as usize;
             if area.right > area.left && point.0 >= px(20.0) as f64 && point.0 < (window.inner_size().width as usize).saturating_sub(px(20.0)) as f64
-                && point.1 >= px(52.0) as f64 && point.1 < px(80.0) as f64 {
+                && point.1 >= px((52 + shift) as f32) as f64 && point.1 < px((80 + shift) as f32) as f64 {
                 point.0 = point.0.clamp(area.left as f64,(area.right-1) as f64);
                 point.1 = point.1.clamp(area.top as f64,(area.top+area.row_height-1) as f64);
             }
@@ -247,6 +249,10 @@ impl Picker {
 
     fn load_files(&mut self, root: PathBuf) {
         self.reset_page(Page::Files);
+        if let Some(pick) = &mut self.pick {
+            pick.source_error = None;
+            if pick.tab == pick::Tab::Files { pick.files_root = Some(root.clone()); }
+        }
         self.file_root = Some(root.clone());
         self.cached.clear(); self.file_rows.clear(); self.count = 0; self.search_busy = true; self.generation = 0;
         self.search = None;
@@ -256,13 +262,72 @@ impl Picker {
         }
         self.refresh();
     }
+    fn pick_scope_height(&self) -> usize {
+        if self.page == Page::Files && self.pick.is_some() { PICK_SCOPE_HEIGHT } else { 0 }
+    }
+
+    fn set_pick_source(&mut self, tab: pick::Tab) {
+        let Some(pick) = &mut self.pick else { return; };
+        pick.tab = tab;
+        pick.source_error = None;
+        match tab {
+            pick::Tab::Files => {
+                match pick.files_root.clone().map(Ok).unwrap_or_else(std::env::current_dir) {
+                    Ok(root) => { self.load_files(root); return; }
+                    Err(e) => { pick.source_error = Some(e.to_string()); }
+                }
+            }
+            pick::Tab::Downloads => match selio::pick_sources::downloads() {
+                Ok(root) => { self.load_files(root); return; }
+                Err(e) => { pick.source_error = Some(e.to_string()); }
+            },
+            pick::Tab::Recent => {}
+        }
+        self.reset_page(Page::Files);
+        self.file_root = None;
+        self.cached.clear(); self.file_rows.clear(); self.count = 0;
+        self.search = None; self.generation = 0; self.search_busy = false;
+        self.search_settings = selio::config::search_settings(selio::search::Profile::Files).ok();
+        if tab == pick::Tab::Recent {
+            if let Some(settings) = self.search_settings {
+                self.search = Some(selio::file_search::Search::start_recent(settings));
+                self.search_busy = true;
+            }
+        }
+        self.refresh();
+    }
+
+    fn switch_pick_tab(&mut self, tab: pick::Tab) {
+        if self.pick.as_ref().is_none_or(|pick| pick.tab == tab) { return; }
+        let query = self.query.as_str().to_owned();
+        self.set_pick_source(tab);
+        self.restore_pick_query(query);
+    }
+
+    fn restore_pick_query(&mut self, query: String) {
+        if !query.is_empty() {
+            self.query.set(query);
+            if let Some(pick) = &mut self.pick { pick.list_focused = false; }
+            self.refresh();
+        }
+    }
+
     fn parent_scope(&mut self) {
-        if let Some(parent) = self.file_root.as_ref().and_then(|p| p.parent()).map(|p| p.to_path_buf()) { self.load_files(parent); }
+        if let Some(parent) = self.file_root.as_ref().and_then(|p| p.parent()).map(|p| p.to_path_buf()) {
+            if let Some(pick) = &mut self.pick { pick.tab = pick::Tab::Files; }
+            self.load_files(parent);
+        }
     }
     fn refresh(&mut self) {
         if matches!(self.page, Page::Files | Page::Passwords | Page::Applications | Page::Windows) {
             self.cached.clear(); self.file_rows.clear(); self.application_rows.clear(); self.window_rows.clear(); self.count = 0;
             self.compiled_search = None;
+            if self.page == Page::Files {
+                if let Some(error) = self.pick.as_ref().and_then(|pick| pick.source_error.as_ref()) {
+                    self.error = error.clone();
+                    return;
+                }
+            }
             if self.page == Page::Windows {
                 if let Some(error) = &self.window_discovery_error {
                     self.error = error.clone();
@@ -330,7 +395,7 @@ impl Picker {
             self.cached = rows.into_iter().map(|(_,s)| s.clone()).collect();
         }
     }
-    fn row_top(&self) -> usize { ROW_TOP + if self.page == Page::Windows { WINDOW_COLUMNS_HEIGHT } else { 0 } }
+    fn row_top(&self) -> usize { ROW_TOP + self.pick_scope_height() + if self.page == Page::Windows { WINDOW_COLUMNS_HEIGHT } else { 0 } }
     fn visible(&self) -> usize { self.window.as_ref().map(|w| ((w.inner_size().height as usize).saturating_sub(((self.row_top() + 42) as f64 * (w.scale_factor() * self.gui_scale)).round() as usize) / (26.0 * (w.scale_factor() * self.gui_scale)).round().max(1.0) as usize).max(1)).unwrap_or(1) }
     fn adjust(&mut self) {
         self.selected = self.selected.min(self.cached.len().saturating_sub(1));
@@ -356,7 +421,8 @@ impl Picker {
             Err(e) => { self.error = crate::diagnostic::message("Location listing failed", &e); return; }
         };
         if self.page == Page::Files {
-            self.saved_files = self.file_root.clone().map(|root| (root, self.query.as_str().to_owned()));
+            let root = self.file_root.clone().or_else(|| self.pick.as_ref().and_then(|p| p.files_root.clone()));
+            self.saved_files = root.map(|root| (root, self.query.as_str().to_owned()));
         }
         self.search = None;
         self.search_busy = false; self.count = 0;
@@ -366,14 +432,17 @@ impl Picker {
         self.refresh();
     }
     fn resume_files(&mut self, location: Option<PathBuf>) {
+        let chose_location = location.is_some();
         match files_destination(self.saved_files.take(), location) {
             Ok((root, query)) => {
-                self.load_files(root);
-                if !query.is_empty() {
-                    self.query.set(query);
-                    if let Some(pick) = &mut self.pick { pick.list_focused = false; }
-                    self.refresh();
+                let tab = self.pick.as_ref().map(|pick| pick.tab);
+                if !chose_location && matches!(tab, Some(pick::Tab::Recent | pick::Tab::Downloads)) {
+                    self.set_pick_source(tab.unwrap());
+                } else {
+                    if let Some(pick) = &mut self.pick { pick.tab = pick::Tab::Files; }
+                    self.load_files(root);
                 }
+                self.restore_pick_query(query);
             }
             Err(e) => self.error = crate::diagnostic::message("Operation failed", &e),
         }
@@ -382,7 +451,10 @@ impl Picker {
         let row = self.file_rows.get(self.selected).cloned();
         if !force {
             if let Some((path, _)) = &row {
-                if path.is_dir() { self.load_files(path.clone()); return; }
+                if path.is_dir() {
+                    if let Some(pick) = &mut self.pick { pick.tab = pick::Tab::Files; }
+                    self.load_files(path.clone()); return;
+                }
             }
         }
         let Some(pick) = &mut self.pick else { return; };
@@ -670,6 +742,15 @@ impl ApplicationHandler for Picker {
             WindowEvent::KeyboardInput{event,is_synthetic,..} if event.state==ElementState::Pressed=>{
                 if !self.focused || is_synthetic || self.modifiers.super_key() { return; }
                 if self.page == Page::Files && self.pick.is_some() {
+                    if (self.modifiers.is_empty() || self.modifiers == ModifiersState::SHIFT)
+                        && event.logical_key == Key::Named(NamedKey::Tab) {
+                        if !event.repeat {
+                            let tab = self.pick.as_ref().unwrap().tab.next(self.modifiers.shift_key());
+                            self.switch_pick_tab(tab);
+                        }
+                        if let Some(w) = &self.window { w.request_redraw(); }
+                        return;
+                    }
                     let movement = match &event.logical_key {
                         Key::Named(NamedKey::ArrowUp) => Some(self.selected.saturating_sub(1)),
                         Key::Named(NamedKey::ArrowDown) => Some(self.selected.saturating_add(1)),
@@ -831,10 +912,29 @@ impl ApplicationHandler for Picker {
                         }
                     }
                 }
+                if self.page == Page::Files && self.pick.is_some() {
+                    if let Some(w) = &self.window {
+                        let font = render::ScaledFont { font: &self.font, scale: scale as f32 };
+                        let (x, y) = self.mouse;
+                        if y >= 0.0 && y < (46.0 * scale).round() {
+                            let boundary = header_hint_x(w.inner_size().width as usize, scale, render::text_width(&font, self.help_hint()));
+                            let tab = pick_tab_positions(&font).into_iter().find(|(_, start, width)| {
+                                x >= *start as f64 && x < (*start + *width).min(boundary) as f64
+                            }).map(|(tab, _, _)| tab);
+                            if let Some(tab) = tab { self.switch_pick_tab(tab); }
+                            if let Some(w) = &self.window { w.request_redraw(); }
+                            return;
+                        }
+                    }
+                }
                 if !self.help && self.page == Page::Files {
                     if let Some(w) = &self.window {
                         let font = render::ScaledFont { font: &self.font, scale: scale as f32 };
-                        let (x, y) = scope_header_bounds(w.inner_size().width as usize, scale, render::text_width(&font, self.help_hint()));
+                        let (mut x, mut y) = scope_header_bounds(w.inner_size().width as usize, scale, render::text_width(&font, self.help_hint()));
+                        if self.pick.is_some() {
+                            x.end = (w.inner_size().width as usize).saturating_sub((20.0 * scale).round() as usize);
+                            y = (48.0 * scale).round() as usize..((48 + PICK_SCOPE_HEIGHT) as f64 * scale).round() as usize;
+                        }
                         if self.mouse.0 >= x.start as f64 && self.mouse.0 < x.end as f64
                             && self.mouse.1 >= y.start as f64 && self.mouse.1 < y.end as f64 {
                             self.show_drives();
@@ -884,6 +984,16 @@ fn app_tab_positions(font: &render::ScaledFont) -> (usize,usize) {
     let left = (20.0 * font.scale).round() as usize;
     let second = left + render::text_width_at(font,"Applications",19.0) + (36.0 * font.scale).round() as usize;
     (left, second)
+}
+
+fn pick_tab_positions(font: &render::ScaledFont) -> Vec<(pick::Tab, usize, usize)> {
+    let mut left = (20.0 * font.scale).round() as usize;
+    pick::Tab::ALL.into_iter().map(|tab| {
+        let width = render::text_width_at(font, tab.label(), 19.0);
+        let row = (tab, left, width);
+        left += width + (36.0 * font.scale).round() as usize;
+        row
+    }).collect()
 }
 
 // Shared geometry: the clickable scope header ends before the help hint.

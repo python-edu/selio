@@ -210,3 +210,15 @@ The picker owns a list/search focus flag for Space dispatch. Arrow movement
 and row clicks focus the list; typing and search clicks focus the query.
 The root Escape handler clears the selection and anchor before guarded exit,
 without disturbing the temporary-view cancellation ordering.
+
+
+Picker tabs share Page::Files and one selection state. Files retains its
+last root, Downloads uses a native known-folder adapter, and Recent
+uses a bounded, cancellable history snapshot in file_search alongside
+the recursive scan backend. A tab change drops the previous worker and
+reapplies the same query. Empty Recent queries preserve native timestamp
+order; nonempty queries use configured matching. XBEL is parsed as data
+(never executed); file URIs are decoded as native local paths. Windows uses
+SHGetKnownFolderPath plus a bounded hidden PowerShell reader for Recent
+shortcuts, never executing shortcut targets. The picker normalizes
+ordinary/verbatim Windows path representations for selection equality.

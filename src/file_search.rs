@@ -21,6 +21,14 @@ impl Search {
         thread::spawn(move || run(root, settings, shared, token));
         Self { state, scan_cancel }
     }
+    pub fn start_recent(settings: Settings) -> Self {
+        let state = Arc::new((Mutex::new(Shared::default()), Condvar::new()));
+        let scan_cancel = Arc::new(AtomicBool::new(false));
+        let shared = state.clone();
+        let token = scan_cancel.clone();
+        thread::spawn(move || run_recent(settings, shared, token));
+        Self { state, scan_cancel }
+    }
     pub fn query(&self, query: &str) -> u64 {
         let mut s = self.state.0.lock().unwrap();
         s.cancel.store(true, Ordering::Relaxed);
@@ -45,6 +53,43 @@ fn publish(state: &State, generation: u64, labels: &[String], entries: &[(PathBu
     let mut s = state.0.lock().unwrap();
     if !s.closed && s.generation == generation {
         s.snapshot = Some(Snapshot { generation, rows, count, busy, error: error.to_owned() });
+    }
+}
+
+// Recent is a small, time-ordered native snapshot rather than a recursive
+// scan. Reuse the same generation/cancellation protocol and search policy.
+fn run_recent(settings: Settings, state: State, scan_cancel: Arc<AtomicBool>) {
+    let (paths, error) = match crate::pick_sources::recent(&scan_cancel) {
+        Ok(paths) => (paths, String::new()),
+        Err(e) => (vec![], e.to_string()),
+    };
+    let entries: Vec<_> = paths.into_iter().map(|p| (p, EntryKind::File)).collect();
+    let labels: Vec<_> = entries.iter().map(|(p, _)| p.to_string_lossy().into_owned()).collect();
+    let mut previous = u64::MAX;
+    loop {
+        let (generation, text, cancel) = {
+            let mut s = state.0.lock().unwrap();
+            while !s.closed && s.generation == previous { s = state.1.wait(s).unwrap(); }
+            if s.closed { return; }
+            (s.generation, s.query.clone(), s.cancel.clone())
+        };
+        previous = generation;
+        if !error.is_empty() {
+            publish(&state, generation, &labels, &entries, &[], 0, false, &error);
+        } else if text.trim().is_empty() {
+            let top: Vec<_> = (0..entries.len().min(settings.limit as usize)).collect();
+            publish(&state, generation, &labels, &entries, &top, entries.len(), false, "");
+        } else {
+            match crate::search::compile(&text, settings) {
+                Ok(query) => {
+                    if let Ok(result) = query.search(labels.iter().map(String::as_str), &cancel) {
+                        let top: Vec<_> = result.hits.iter().map(|hit| hit.index).collect();
+                        publish(&state, generation, &labels, &entries, &top, result.total_matches, false, "");
+                    }
+                }
+                Err(_) => publish(&state, generation, &labels, &entries, &[], 0, false, "Invalid search query"),
+            }
+        }
     }
 }
 

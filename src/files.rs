@@ -202,7 +202,7 @@ pub fn open_system(path: &Path) -> io::Result<()> {
     { Err(io::Error::other("File opening unsupported")) }
 }
 
-fn system_excluded(path: &Path) -> bool {
+pub(crate) fn system_excluded(path: &Path) -> bool {
     #[cfg(target_os = "linux")]
     { ["/proc", "/sys", "/dev", "/run"].iter().any(|p| path.starts_with(Path::new(p))) }
     #[cfg(windows)]

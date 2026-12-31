@@ -1380,6 +1380,7 @@ dependencies = [
  "fontdue",
  "getrandom",
  "libc",
+ "quick-xml",
  "rust-common-filesystem",
  "rust-common-matching",
  "rust-common-search",

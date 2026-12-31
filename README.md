@@ -273,7 +273,7 @@ Shared Rust libraries:
 https://github.com/python-edu/rust-common
 
 
-### File picker (first stage)
+### File picker
 
 `selio pick [DIRECTORY]` opens the same Smart file search in caller-owned
 selection mode. It is synchronous, does not open files, and returns only
@@ -295,6 +295,21 @@ changing the query or scope; with no marked files it cancels the picker.
 Ctrl+D changes location, never deletes a file. Confirmed files
 are revalidated; no file is automatically opened or copied.
 
-Recent and Downloads tabs, system light/dark palette, and the optional
-XDG FileChooser backend will be implemented in later steps. No existing
-system file chooser or global shortcut is changed by this first stage.
+Switch **Files | Recent | Downloads** with Tab, Shift+Tab or by clicking
+a tab. A shared query and marked files persist as sources change. Files
+remembers its last root. Downloads searches the native download directory
+recursively: Linux reads XDG_DOWNLOAD_DIR from user-dirs.dirs (only an
+existing conventional Downloads directory may be used if unconfigured);
+Windows uses FOLDERID_Downloads. If disabled/unavailable, it reports an
+error instead of silently scanning the home directory. Recent reads the
+native recent-file history, newest first when the search is empty (GTK
+XBEL on Linux; existing Recent-folder shortcuts on Windows). The list
+contains existing files only, not folders or web URLs, capped at 2000
+before the configured search result limit. History availability depends
+on applications and OS settings; Selio does not create, clear or upload
+history. Entering a directory from Downloads or choosing a different
+location switches to Files. Esc in Locations returns to the prior tab.
+
+System light/dark palette and the optional XDG FileChooser backend are
+future stages. Existing system file choosers and global shortcuts are
+unchanged.

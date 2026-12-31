@@ -27,4 +27,5 @@ arboard = { version = "3.6", default-features = false, features = ["wayland-data
 libc = "0.2"
 
 [target.'cfg(target_os = "linux")'.dependencies]
+quick-xml = "=0.41.0"
 x11rb = "=0.13.2"
