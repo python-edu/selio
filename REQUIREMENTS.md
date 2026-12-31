@@ -190,3 +190,7 @@ keeping the visible result list bounded.
 - Global file chooser must be opt-in (default system) and reversible, with
   GTK fallback for unsupported requests in the Debian pilot. Do not claim
   coverage of direct toolkit dialogs or unsupported desktops.
+
+
+- Show a separate local modification date/time column in Downloads in both
+  Files and Pick. Distinguish creation fallback and unavailable timestamps.

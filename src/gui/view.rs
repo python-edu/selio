@@ -135,6 +135,7 @@ impl Picker {
             Page::Settings(CurrentExclusions) => {}
             _ => lines.push(row("Enter", "Select / confirm")),
         }
+        if self.downloads_columns() { lines.push(row("Modified", "Local time; * = creation time; — = unknown")); }
         lines.push(row("Esc", if self.page == Page::Files && self.pick.is_some() { "Clear selected files / close if none" } else if super::direct_escape_quits(self.direct_mode, self.page, false) { "Close picker" } else { "Back / cancel / close" }));
         if !matches!(self.page, Page::Settings(ManualEditor | AddExclusion)) {
             lines.push(row("Up / Down", "Select result"));
@@ -188,6 +189,7 @@ impl Picker {
         let file_mode = self.page == Page::Files;
         let pick_mode = file_mode && self.pick.is_some();
         let file_tab = self.file_tabs.tab;
+        let downloads_columns = self.downloads_columns();
         let scope_shift = self.file_scope_height();
         let pick_count = self.pick.as_ref().map_or(0, |pick| pick.count());
         let surface = self.surface.as_mut().ok_or("No surface")?;
@@ -315,6 +317,20 @@ impl Picker {
             text(&mut buf,w,h,font,workspace_x,header_y,&fit_column(font,"Workspace",workspace_width),0xa0a4aa);
             text(&mut buf,w,h,font,app_x,header_y,&fit_column(font,"Application",app_width),0xa0a4aa);
         }
+        // A right-hand date column, bounded on narrow windows; the name is
+        // shortened independently, without changing its path or search key.
+        let date_width = if downloads_columns {
+            let digit = "0123456789".chars().map(|c| text_width(font, &c.to_string())).max().unwrap_or(0);
+            (digit * 12 + text_width(font, "-- :*")).max(text_width(font, "Modified"))
+                .min(w.saturating_sub(px(128)))
+        } else { 0 };
+        let date_x = w.saturating_sub(px(28) + date_width);
+        let name_width = date_x.saturating_sub(px(52) + px(16));
+        if downloads_columns {
+            let header_y = px(row_top - super::WINDOW_COLUMNS_HEIGHT) + px(18);
+            text(&mut buf,w,h,font,px(52),header_y,&fit_column(font,"Name",name_width),0xa0a4aa);
+            text(&mut buf,w,h,font,date_x,header_y,&fit_column(font,"Modified",date_width),0xa0a4aa);
+        }
         for (i,row) in rows.iter().enumerate() {
             let y = px(row_top)+i*px(26);
             let selected = i+self.offset == self.selected;
@@ -367,6 +383,13 @@ impl Picker {
                     let (marker, color) = match kind { File => ("F", 0x9acb8b), Directory => ("D", 0x92b5d5), Link => ("L", 0xb69bcf), BrokenLink => ("!", 0xdf8b80) };
                     text(&mut buf,w,h,font,px(28),y+px(19),marker,color);
                 }
+            }
+            if downloads_columns {
+                let name = fit_column(font, row, name_width);
+                text_row(&mut buf,w,h,font,px(52),y+px(19),&name,0xe2e4e6,&ranges,prefix);
+                let date = self.file_dates.get(i+self.offset).map(String::as_str).unwrap_or("—");
+                text(&mut buf,w,h,font,date_x,y+px(19),&fit_column(font,date,date_width),0xc0c4ca);
+                continue;
             }
             text_row(&mut buf,w,h,font,if self.page == Page::Files {px(52)} else if self.page == Page::Settings(CurrentExclusions) {px(20) + text_width(font, "00000000")} else {px(28)},y+px(19),row,if destructive {0xf0a050} else if settings_entry {0xdf8b80} else if missing {0x85888c} else {0xe2e4e6},&ranges,prefix);
             if let Some(value) = values.get(row.as_str()) { text(&mut buf,w,h,font,value_x,y+px(19),value,if self.page == Page::Settings(Root) {0xaaaaaa} else {0x9acb8b}); }

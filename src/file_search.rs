@@ -3,8 +3,16 @@ use std::{path::PathBuf, sync::{Arc, Mutex, Condvar, mpsc, atomic::{AtomicBool, 
 use crate::{files::EntryKind, search::{CandidateCorpus, Query, Settings}};
 
 const BATCH: usize = 4096;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DownloadDate { pub time: SystemTime, pub created: bool }
+
 #[derive(Clone, Default)]
-pub struct Snapshot { pub generation: u64, pub rows: Vec<(String, PathBuf, EntryKind)>, pub count: usize, pub busy: bool, pub error: String }
+pub struct Snapshot {
+    pub generation: u64, pub rows: Vec<(String, PathBuf, EntryKind)>,
+    // Empty outside Downloads; otherwise one timestamp per displayed row.
+    pub dates: Vec<Option<DownloadDate>>,
+    pub count: usize, pub busy: bool, pub error: String,
+}
 #[derive(Default)]
 struct Shared {
     query: String, generation: u64, snapshot: Option<Snapshot>, closed: bool,
@@ -54,11 +62,12 @@ impl Drop for Search {
 }
 
 fn publish(state: &State, generation: u64, labels: &[String], entries: &[(PathBuf, EntryKind)],
-    top: &[usize], count: usize, busy: bool, error: &str) {
+    top: &[usize], count: usize, busy: bool, error: &str, dates: &[Option<DownloadDate>]) {
     let rows = top.iter().map(|&i| (labels[i].clone(), entries[i].0.clone(), entries[i].1)).collect();
+    let dates = if dates.is_empty() { Vec::new() } else { top.iter().map(|&i| dates[i]).collect() };
     let mut s = state.0.lock().unwrap();
     if !s.closed && s.generation == generation {
-        s.snapshot = Some(Snapshot { generation, rows, count, busy, error: error.to_owned() });
+        s.snapshot = Some(Snapshot { generation, rows, dates, count, busy, error: error.to_owned() });
     }
 }
 
@@ -81,19 +90,19 @@ fn run_recent(settings: Settings, state: State, scan_cancel: Arc<AtomicBool>) {
         };
         previous = generation;
         if !error.is_empty() {
-            publish(&state, generation, &labels, &entries, &[], 0, false, &error);
+            publish(&state, generation, &labels, &entries, &[], 0, false, &error, &[]);
         } else if text.trim().is_empty() {
             let top: Vec<_> = (0..entries.len().min(settings.limit as usize)).collect();
-            publish(&state, generation, &labels, &entries, &top, entries.len(), false, "");
+            publish(&state, generation, &labels, &entries, &top, entries.len(), false, "", &[]);
         } else {
             match crate::search::compile(&text, settings) {
                 Ok(query) => {
                     if let Ok(result) = query.search(labels.iter().map(String::as_str), &cancel) {
                         let top: Vec<_> = result.hits.iter().map(|hit| hit.index).collect();
-                        publish(&state, generation, &labels, &entries, &top, result.total_matches, false, "");
+                        publish(&state, generation, &labels, &entries, &top, result.total_matches, false, "", &[]);
                     }
                 }
-                Err(_) => publish(&state, generation, &labels, &entries, &[], 0, false, "Invalid search query"),
+                Err(_) => publish(&state, generation, &labels, &entries, &[], 0, false, "Invalid search query", &[]),
             }
         }
     }
@@ -115,18 +124,19 @@ fn merge(query: &Query, labels: &[String], top: &[usize], new: std::ops::Range<u
 }
 
 // Prefer the last modification time; fall back to creation time.
-fn download_time(path: &std::path::Path) -> Option<SystemTime> {
+fn download_time(path: &std::path::Path) -> Option<DownloadDate> {
     let metadata = std::fs::symlink_metadata(path).ok()?;
-    metadata.modified().or_else(|_| metadata.created()).ok()
+    metadata.modified().map(|time| DownloadDate { time, created: false })
+        .or_else(|_| metadata.created().map(|time| DownloadDate { time, created: true })).ok()
 }
 
 // The date order is a separate, bounded top-k of the complete discovery
 // stream. It must not be built by reordering only the alphabetic search hits.
 // Equal dates have deterministic native-path order; unknown dates are last.
-fn merge_newest(top: &mut Vec<usize>, dates: &[Option<SystemTime>],
+fn merge_newest(top: &mut Vec<usize>, dates: &[Option<DownloadDate>],
     entries: &[(PathBuf, EntryKind)], new: std::ops::Range<usize>, limit: usize) {
     top.extend(new);
-    top.sort_unstable_by(|&a, &b| dates[b].cmp(&dates[a]).then_with(|| entries[a].0.cmp(&entries[b].0)));
+    top.sort_unstable_by(|&a, &b| dates[b].map(|d| d.time).cmp(&dates[a].map(|d| d.time)).then_with(|| entries[a].0.cmp(&entries[b].0)));
     top.truncate(limit);
 }
 
@@ -142,7 +152,7 @@ fn run(root: PathBuf, settings: Settings, state: State, scan_cancel: Arc<AtomicB
     let mut entries = Vec::<(PathBuf, EntryKind)>::new();
     let mut labels = Vec::<String>::new();
     let mut corpus = None::<CandidateCorpus>;
-    let mut dates = Vec::<Option<SystemTime>>::new();
+    let mut dates = Vec::<Option<DownloadDate>>::new();
     let mut newest_top = Vec::<usize>::new();
     let mut date_browse = false;
     let mut scanning = true;
@@ -199,13 +209,13 @@ fn run(root: PathBuf, settings: Settings, state: State, scan_cancel: Arc<AtomicB
                 } else if let Some(query) = &compiled {
                     let result = corpus.search_progressive(query, &cancel, &mut |result| {
                         let top = result.hits.iter().map(|h| h.index).collect::<Vec<_>>();
-                        publish(&state, generation, corpus.values(), &entries, &top, result.total_matches, true, error);
+                        publish(&state, generation, corpus.values(), &entries, &top, result.total_matches, true, error, &dates);
                     });
                     let Ok((result, _)) = result else { continue; };
                     top = result.hits.iter().map(|h| h.index).collect();
                     count = result.total_matches;
                 }
-                publish(&state, generation, corpus.values(), &entries, &top, count, false, error);
+                publish(&state, generation, corpus.values(), &entries, &top, count, false, error, &dates);
                 dirty = false;
             }
         } else {
@@ -222,7 +232,7 @@ fn run(root: PathBuf, settings: Settings, state: State, scan_cancel: Arc<AtomicB
             }
             let busy = scanning || cursor < entries.len();
             if dirty && (!busy || last.elapsed() >= Duration::from_millis(50)) {
-                publish(&state, generation, &labels, &entries, &top, count, busy, error);
+                publish(&state, generation, &labels, &entries, &top, count, busy, error, &dates);
                 dirty = false; last = Instant::now();
             }
             if !busy {
@@ -250,7 +260,7 @@ mod tests {
     fn newest_top_k_keeps_complete_discovery_ordering() {
         let entries = ["a-old", "z-new", "b-new", "unknown", "c-mid"]
             .map(|name| (PathBuf::from(name), EntryKind::File));
-        let stamp = |seconds| Some(std::time::UNIX_EPOCH + Duration::from_secs(seconds));
+        let stamp = |seconds| Some(DownloadDate { time: std::time::UNIX_EPOCH + Duration::from_secs(seconds), created: false });
         let dates = [stamp(1), stamp(3), stamp(3), None, stamp(2)];
         let mut top = vec![];
         merge_newest(&mut top, &dates, &entries, 0..2, 3);
@@ -318,6 +328,16 @@ mod tests {
     }
 
     #[test]
+    fn download_date_uses_modification_not_creation() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let time = std::time::UNIX_EPOCH + Duration::from_secs(1_600_000_000);
+        file.as_file().set_times(std::fs::FileTimes::new().set_modified(time)).unwrap();
+        let date = download_time(file.path()).unwrap();
+        assert_eq!(date.time, std::fs::metadata(file.path()).unwrap().modified().unwrap());
+        assert!(!date.created);
+    }
+
+    #[test]
     fn downloads_empty_query_is_newest_then_searches_entire_scope() {
         let root = tempfile::tempdir().unwrap();
         let mut expected = Vec::new();
@@ -328,7 +348,7 @@ mod tests {
         }
         // Compare timestamps actually available on this filesystem. Their
         // resolution and creation-time support vary between Linux and Windows.
-        expected.sort_by(|a, b| download_time(b).cmp(&download_time(a)).then_with(|| a.cmp(b)));
+        expected.sort_by(|a, b| download_time(b).map(|d| d.time).cmp(&download_time(a).map(|d| d.time)).then_with(|| a.cmp(b)));
         let settings = Settings { mode: crate::search::Mode::Regex, limit: 1,
             ..Settings::preset(crate::search::Profile::Files) };
         let search = Search::start_downloads(root.path().into(), settings);
@@ -336,13 +356,16 @@ mod tests {
         assert_eq!(all.count, 3);
         assert_eq!(all.rows.len(), 1);
         assert_eq!(all.rows[0].1, expected[0]);
+        assert_eq!(all.dates, vec![download_time(&expected[0])]);
         let other = expected[2].file_name().unwrap().to_str().unwrap();
         let matched = wait_final(&search, search.query(&format!("^{}$", other.replace('.', r"\."))));
         assert_eq!(matched.count, 1);
         assert_eq!(matched.rows[0].1, expected[2]);
+        assert_eq!(matched.dates, vec![download_time(&expected[2])]);
         let all = wait_final(&search, search.query(""));
         assert_eq!(all.count, 3);
         assert_eq!(all.rows[0].1, expected[0]);
+        assert_eq!(all.dates, vec![download_time(&expected[0])]);
     }
 
     #[test]

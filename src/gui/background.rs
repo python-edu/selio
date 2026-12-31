@@ -112,6 +112,7 @@ impl Picker {
                 let selected = self.file_rows.get(self.selected).map(|(path, _)| path.clone());
                 (self.cached, self.file_rows) = snapshot.rows.into_iter()
                     .map(|(label, path, kind)| (label, (path, kind))).unzip();
+                self.file_dates = snapshot.dates.into_iter().map(super::download_date::label).collect();
                 self.count = snapshot.count; self.search_busy = snapshot.busy; if !snapshot.error.is_empty() && self.error != snapshot.error { crate::diagnostic::record("File search failed", None); } self.error = snapshot.error;
                 if let Some(index) = selected.and_then(|path| self.file_rows.iter().position(|(p, _)| *p == path)) { self.selected = index; }
                 self.adjust();

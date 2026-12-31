@@ -262,3 +262,9 @@ The initial Debian pilot compiled and passed native Linux tests (86/104).
 The first activation discovered a separate GNOME Keyring Secret portal;
 allow unrelated portal descriptors and avoid introducing a catch-all default.
 Retain the previous GTK FileChooser requirement; show the setup error in GUI.
+
+
+The corrected portal activation passed the user's Debian test (86/104 Rust
+tests, three Python tests and install). Add a Downloads-only Modified column
+in Files and Pick, carrying the scan's exact timestamps through bounded
+snapshots and formatting them in local time. No portal or updater changes.

@@ -301,7 +301,9 @@ a tab in either mode. A shared query persists as sources change; in pick
 mode marked files persist too. Files
 remembers its last root. Downloads searches the native download directory
 recursively, newest entries first when Search is empty (modification time
-where available, creation time otherwise; unknown dates last). A
+where available, creation time otherwise; unknown dates last). The Downloads
+list has a separate Modified column in local time (YYYY-MM-DD HH:MM). An
+asterisk marks a creation-time fallback and a dash marks an unknown date. A
 nonempty query uses the configured file matching and ranking. Linux reads
 XDG_DOWNLOAD_DIR from user-dirs.dirs (only an
 existing conventional Downloads directory may be used if unconfigured);

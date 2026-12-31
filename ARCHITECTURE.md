@@ -240,3 +240,9 @@ outside the supported open-file subset. The user-specific override preserves
 the effective preferred backend settings and stores an exact backup; conflicts
 are rejected rather than overwritten. No X11-specific input interception is
 used. The pilot has not yet been verified under Wayland.
+
+
+Downloads snapshots carry date metadata in the same display order as their
+rows, including the creation-time fallback flag. The GUI formats the bounded
+snapshot once on receipt and draws a separate date column; ordinary Files
+and Recent carry no dates. Native local-time conversion adds no dependency.

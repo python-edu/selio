@@ -15,6 +15,7 @@ mod background;
 mod updater;
 mod pick;
 mod file_tabs;
+mod download_date;
 #[cfg(feature = "password-edit")]
 mod management;
 #[cfg(feature = "password-edit")]
@@ -105,6 +106,7 @@ struct Picker {
     count: usize,
     cached: Vec<String>,
     file_rows: Vec<(PathBuf, selio::files::EntryKind)>,
+    file_dates: Vec<String>,
 }
 // Escape closes a direct invocation only at its root picker, not when
 // cancelling a temporary page, help, a confirmation or a pending copy.
@@ -252,7 +254,7 @@ impl Picker {
         self.reset_page(Page::Files);
         self.file_tabs.remember_root(&root);
         self.file_root = Some(root.clone());
-        self.cached.clear(); self.file_rows.clear(); self.count = 0; self.search_busy = true; self.generation = 0;
+        self.cached.clear(); self.file_rows.clear(); self.file_dates.clear(); self.count = 0; self.search_busy = true; self.generation = 0;
         self.search = None;
         self.search_settings = selio::config::search_settings(selio::search::Profile::Files).ok();
         if let Some(settings) = self.search_settings {
@@ -286,7 +288,7 @@ impl Picker {
         }
         self.reset_page(Page::Files);
         self.file_root = None;
-        self.cached.clear(); self.file_rows.clear(); self.count = 0;
+        self.cached.clear(); self.file_rows.clear(); self.file_dates.clear(); self.count = 0;
         self.search = None; self.generation = 0; self.search_busy = false;
         self.search_settings = selio::config::search_settings(selio::search::Profile::Files).ok();
         if tab == file_tabs::Tab::Recent {
@@ -325,7 +327,7 @@ impl Picker {
     }
     fn refresh(&mut self) {
         if matches!(self.page, Page::Files | Page::Passwords | Page::Applications | Page::Windows) {
-            self.cached.clear(); self.file_rows.clear(); self.application_rows.clear(); self.window_rows.clear(); self.count = 0;
+            self.cached.clear(); self.file_rows.clear(); self.file_dates.clear(); self.application_rows.clear(); self.window_rows.clear(); self.count = 0;
             self.compiled_search = None;
             if self.page == Page::Files {
                 if let Some(error) = self.file_tabs.source_error.as_ref() {
@@ -400,7 +402,8 @@ impl Picker {
             self.cached = rows.into_iter().map(|(_,s)| s.clone()).collect();
         }
     }
-    fn row_top(&self) -> usize { ROW_TOP + self.file_scope_height() + if self.page == Page::Windows { WINDOW_COLUMNS_HEIGHT } else { 0 } }
+    fn downloads_columns(&self) -> bool { self.page == Page::Files && self.file_tabs.tab == file_tabs::Tab::Downloads }
+    fn row_top(&self) -> usize { ROW_TOP + self.file_scope_height() + if self.page == Page::Windows || self.downloads_columns() { WINDOW_COLUMNS_HEIGHT } else { 0 } }
     fn visible(&self) -> usize { self.window.as_ref().map(|w| ((w.inner_size().height as usize).saturating_sub(((self.row_top() + 42) as f64 * (w.scale_factor() * self.gui_scale)).round() as usize) / (26.0 * (w.scale_factor() * self.gui_scale)).round().max(1.0) as usize).max(1)).unwrap_or(1) }
     fn adjust(&mut self) {
         self.selected = self.selected.min(self.cached.len().saturating_sub(1));
@@ -414,7 +417,7 @@ impl Picker {
         self.password_list = None;
         self.search = None;
         self.search_busy = false; self.count = 0;
-        self.file_rows.clear();
+        self.file_rows.clear(); self.file_dates.clear();
         self.reset_page(Page::Menu);
         self.entries = menu_entries();
         self.refresh();
@@ -430,7 +433,7 @@ impl Picker {
         }
         self.search = None;
         self.search_busy = false; self.count = 0;
-        self.file_rows.clear();
+        self.file_rows.clear(); self.file_dates.clear();
         self.reset_page(Page::Drives);
         self.entries = entries;
         self.refresh();
@@ -1034,7 +1037,7 @@ fn open_impl(passwords:bool, files:Option<PathBuf>, update_result: Option<(&str,
             (shortcuts::Bindings::default(), true)
         }
     };
-    let mut picker=Picker{pick,updater:None,gui_scale,shortcuts,shortcut_warning,help_offset:0,#[cfg(feature = "password-edit")] management:Default::default(),#[cfg(feature = "password-edit")] field:None,#[cfg(feature = "password-edit")] deletion:None,window:None,surface:None,font,fatal_error:None,manager:None,password_list:None,application_list:None,application_launch:None,applications:Vec::new(),application_rows:Vec::new(),window_list:None,windows:Vec::new(),window_rows:Vec::new(),window_discovery_error:None,default_editor:"System default".into(),copy_result:None,entries:menu_entries(),query:TextEdit::default(),selected:0,offset:0,mouse:(0.0,0.0),error:String::new(),page:Page::Menu,direct_mode:passwords || files.is_some() || apps.is_some(),editors:Default::default(),editor_completion:None,file_root:None,file_tabs:Default::default(),modifiers:ModifiersState::empty(),focused:false,help:false,search:None,search_settings:None,compiled_search:None,generation:0,search_busy:false,count:0,cached:Vec::new(),file_rows:Vec::new()};
+    let mut picker=Picker{pick,updater:None,gui_scale,shortcuts,shortcut_warning,help_offset:0,#[cfg(feature = "password-edit")] management:Default::default(),#[cfg(feature = "password-edit")] field:None,#[cfg(feature = "password-edit")] deletion:None,window:None,surface:None,font,fatal_error:None,manager:None,password_list:None,application_list:None,application_launch:None,applications:Vec::new(),application_rows:Vec::new(),window_list:None,windows:Vec::new(),window_rows:Vec::new(),window_discovery_error:None,default_editor:"System default".into(),copy_result:None,entries:menu_entries(),query:TextEdit::default(),selected:0,offset:0,mouse:(0.0,0.0),error:String::new(),page:Page::Menu,direct_mode:passwords || files.is_some() || apps.is_some(),editors:Default::default(),editor_completion:None,file_root:None,file_tabs:Default::default(),modifiers:ModifiersState::empty(),focused:false,help:false,search:None,search_settings:None,compiled_search:None,generation:0,search_busy:false,count:0,cached:Vec::new(),file_rows:Vec::new(),file_dates:Vec::new()};
     picker.refresh();
     if passwords {picker.load();}
     match apps { Some(Page::Applications) => picker.load_applications(), Some(Page::Windows) => picker.load_windows(), _ => {} }

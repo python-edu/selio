@@ -337,3 +337,13 @@ unambiguous or explicitly configured FileChooser backend. Other portal
 interfaces (for example Secret and ScreenCast) keep their existing selection. This is a D-Bus portal, not an X11 hook; Wayland
 sessions need separate integration and testing. The existing in-app updater
 only replaces the binary; use the full installer for the new portal assets.
+
+
+### Downloads date column
+In both Files and Pick, switch to Downloads. Check that the Modified column
+shows local date and time for each file, follows the correct row after
+searching/clearing the query, and does not overlap a long name. Compare with
+the OS file properties; a creation-time fallback has an asterisk and
+an unknown timestamp has a dash. Test clicking, keyboard range selection,
+scrolling and switching to Files/Recent (no date column there). Repeat on
+Windows to verify native time zone conversion.
