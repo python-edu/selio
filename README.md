@@ -199,7 +199,7 @@ or confirmation behavior.
 
 ### File search
 
-Files starts in the working directory on both platforms. Use Tab, Shift+Tab or the header tabs **Files | Recent | Downloads** to switch sources. Recent and Downloads use the same native sources as the file picker described below. Search text stays active between tabs; Files remembers its last directory. Ordinary Files opens the selected file immediately, without marking files or returning paths. Click the current path below the tab bar (or press Ctrl+D) from any directory to list assigned drive letters (Windows), including mapped network drives, or root, home and mounted storage (Linux). Select a location with Enter or a click; the original file search query is applied to the new scope. Typing in the location list only filters locations. Escape in the location list restores the previous scope and query in either invocation mode. Escape in Files itself returns to the main menu or quits if Files was launched directly. Alt+Up navigates to the parent directory as before. Returning to Files from the main menu within the same session restores the previous tab, scope and query.
+Files starts in the working directory on both platforms. Use Tab, Shift+Tab or the header tabs **Files | Recent | Downloads | Network** to switch sources. Recent and Downloads use the same native sources as the file picker described below. Search text stays active between tabs; Files remembers its last directory. Ordinary Files opens the selected file immediately, without marking files or returning paths. Outside Network, click the current path below the tab bar (or press Ctrl+D) to list assigned drive letters (Windows), including mapped network drives, or root, home and mounted storage (Linux). Select a location with Enter or a click; the original file search query is applied to the new scope. Typing in the location list only filters locations. Escape in the location list restores the previous scope and query in either invocation mode. Escape in Files itself returns to the main menu or quits if Files was launched directly. Alt+Up navigates to the parent directory as before. Returning to Files from the main menu within the same session restores the previous tab, scope and query.
 
 Enter opens a text file with the configured editor; Alt+Enter uses the system association instead. If opening fails, Selio distinguishes an unavailable selected path, a missing configured editor and a failure to start an editor/terminal or system opener. A missing editor does not silently change the configuration. Verify Set / Editor or use Alt+Enter.
 
@@ -296,13 +296,13 @@ changing the query or scope; with no marked files it cancels the picker.
 Ctrl+D changes location, never deletes a file. Confirmed files
 are revalidated; no file is automatically opened or copied.
 
-Switch **Files | Recent | Downloads** with Tab, Shift+Tab or by clicking
+Switch **Files | Recent | Downloads | Network** with Tab, Shift+Tab or by clicking
 a tab in either mode. A shared query persists as sources change; in pick
 mode marked files persist too. Files
 remembers its last root. Downloads searches the native download directory
 recursively, newest entries first when Search is empty (modification time
-where available, creation time otherwise; unknown dates last). The Downloads
-list has a separate Modified column in local time (YYYY-MM-DD HH:MM). An
+where available, creation time otherwise; unknown dates last). The Downloads and Network
+lists have a separate Modified column in local time (YYYY-MM-DD HH:MM). An
 asterisk marks a creation-time fallback and a dash marks an unknown date. A
 nonempty query uses the configured file matching and ranking. Linux reads
 XDG_DOWNLOAD_DIR from user-dirs.dirs (only an
@@ -315,7 +315,7 @@ contains existing files only, not folders or web URLs, capped at 2000
 before the configured search result limit. History availability depends
 on applications and OS settings; Selio does not create, clear or upload
 history. Entering a directory from Downloads or choosing a different
-location switches to Files. Esc in Locations returns to the prior tab.
+location outside Network switches to Files. Esc in Locations returns to the prior tab.
 
 System light/dark palette and the optional XDG FileChooser backend are
 future stages. Existing system file choosers and global shortcuts are
@@ -333,3 +333,21 @@ use Pick, while save, directory selection and unsupported filters/options
 use GTK. Direct toolkit dialogs are unaffected. The current pilot does not
 attach Selio to the caller's parent window or reproduce custom dialog titles.
 Windows and other Linux desktops keep their existing chooser.
+
+
+### Network storage
+
+The Network tab in Files and Pick discovers already-mounted CIFS/SMB3
+shares on Linux, remote drive letters on Windows, and SMBFS mounts on
+macOS. It does not scan the LAN, mount new shares, request credentials,
+or enumerate folders exported by a local Samba server. Unmapped UNC
+locations and GVFS-only shares are not included in this initial version.
+One share opens automatically; choose among several through the path
+header or the current Locations shortcut (Ctrl+D by default). Re-enter
+Network to refresh the mount list. No share is silently substituted by
+home or a local disk. Inside Network, directories and Alt+Up remain
+within the selected share, with the root leading back to the share list.
+Network uses the same newest-first empty-query and Modified date rules
+as Downloads; queries use configured search ranking. Discovery and
+recursive scanning run off the UI thread; opening or validating a file
+on an unavailable server is still subject to OS network timeouts.

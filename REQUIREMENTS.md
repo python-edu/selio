@@ -175,7 +175,7 @@ keeping the visible result list bounded.
   editing retains spaces and Ctrl+Space toggles independently. Escape
   cancels temporary views first, clears a nonempty selection next, and only
   closes the picker when nothing is marked. Cancellation emits no paths.
-- Files / Recent / Downloads tabs are shared by ordinary Files and Pick;
+- Files / Recent / Downloads / Network tabs are shared by ordinary Files and Pick;
   retain each source scope and the query, with marked files only in Pick. Use
   native download-directory resolution (localized or redirected paths),
   newest-first Downloads browsing for an empty search (modification time or
@@ -194,3 +194,10 @@ keeping the visible result list bounded.
 
 - Show a separate local modification date/time column in Downloads in both
   Files and Pick. Distinguish creation fallback and unavailable timestamps.
+
+
+- Network discovers existing SMB/CIFS mount points or Windows remote
+  drive letters without LAN scanning or new connections. Display Name
+  and Modified in Files and Pick, using the Downloads ordering and
+  search rules. Select shares via the location header/shortcut; remember
+  the chosen share independently and do not block UI on discovery.

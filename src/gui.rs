@@ -92,6 +92,7 @@ struct Picker {
     editor_completion: Option<editor::Completion>,
     file_root: Option<PathBuf>,
     file_tabs: file_tabs::State,
+    network_list: Option<std::sync::mpsc::Receiver<io::Result<Vec<PathBuf>>>>,
     modifiers: ModifiersState,
     focused: bool,
     help: bool,
@@ -258,7 +259,7 @@ impl Picker {
         self.search = None;
         self.search_settings = selio::config::search_settings(selio::search::Profile::Files).ok();
         if let Some(settings) = self.search_settings {
-            self.search = Some(if self.file_tabs.tab == file_tabs::Tab::Downloads {
+            self.search = Some(if self.file_tabs.tab.dated() {
                 selio::file_search::Search::start_downloads(root, settings)
             } else {
                 selio::file_search::Search::start(root, settings)
@@ -284,7 +285,7 @@ impl Picker {
                 Ok(root) => { self.load_files(root); return; }
                 Err(e) => { self.file_tabs.source_error = Some(e.to_string()); }
             },
-            file_tabs::Tab::Recent => {}
+            file_tabs::Tab::Recent | file_tabs::Tab::Network => {}
         }
         self.reset_page(Page::Files);
         self.file_root = None;
@@ -297,6 +298,69 @@ impl Picker {
                 self.search_busy = true;
             }
         }
+        if tab == file_tabs::Tab::Network && self.network_list.is_none() {
+            let (sender, receiver) = std::sync::mpsc::channel();
+            // The GUI never joins this worker: a disconnected mount/provider
+            // may temporarily block a native call. Only one job per picker.
+            std::thread::spawn(move || { let _ = sender.send(selio::network::shares()); });
+            self.network_list = Some(receiver);
+        }
+        self.refresh();
+    }
+
+    fn network_active(&self) -> bool {
+        self.page == Page::Files && self.file_tabs.tab == file_tabs::Tab::Network
+    }
+
+    fn network_discovered(&mut self, result: io::Result<Vec<PathBuf>>) {
+        if !self.network_active() { return; }
+        let query = self.query.as_str().to_owned();
+        match result {
+            Ok(roots) => {
+                self.file_tabs.network_roots = roots;
+                if let Some(scope) = self.file_tabs.current_share_scope() {
+                    self.load_files(scope);
+                    self.restore_file_query(query);
+                } else {
+                    self.file_tabs.network_share = None;
+                    self.file_tabs.network_scope = None;
+                    match self.file_tabs.network_roots.as_slice() {
+                        [] => {
+                            self.file_tabs.source_error = Some(format!("No connected network shares | {}: retry", self.shortcuts.label(Action::Locations)));
+                            self.refresh();
+                        }
+                        [root] => {
+                            let root = root.clone();
+                            self.file_tabs.select_share(root.clone());
+                            self.load_files(root);
+                            self.restore_file_query(query);
+                        }
+                        _ => self.show_network_shares(),
+                    }
+                }
+            }
+            Err(e) => {
+                self.file_tabs.network_roots.clear();
+                self.file_tabs.source_error = Some(crate::diagnostic::message("Network share discovery failed", &e));
+                self.refresh();
+            }
+        }
+    }
+
+    fn show_network_shares(&mut self) {
+        if self.network_list.is_some() { return; }
+        let entries = self.file_tabs.share_entries();
+        if entries.is_empty() {
+            let query = self.query.as_str().to_owned();
+            self.set_file_source(file_tabs::Tab::Network);
+            self.restore_file_query(query);
+            return;
+        }
+        self.file_tabs.suspend(self.query.as_str());
+        self.search = None; self.search_busy = false; self.count = 0;
+        self.file_rows.clear(); self.file_dates.clear();
+        self.reset_page(Page::Drives);
+        self.entries = entries.into_iter().map(|(label, _)| label).collect();
         self.refresh();
     }
 
@@ -316,11 +380,17 @@ impl Picker {
     }
 
     fn enter_file_directory(&mut self, directory: PathBuf) {
-        self.file_tabs.tab = file_tabs::Tab::Files;
+        if !self.network_active() {
+            self.file_tabs.tab = file_tabs::Tab::Files;
+        }
         self.load_files(directory);
     }
 
     fn parent_scope(&mut self) {
+        if self.network_active() && self.file_root == self.file_tabs.network_share {
+            self.show_network_shares();
+            return;
+        }
         if let Some(parent) = self.file_root.as_ref().and_then(|p| p.parent()).map(|p| p.to_path_buf()) {
             self.enter_file_directory(parent);
         }
@@ -402,8 +472,8 @@ impl Picker {
             self.cached = rows.into_iter().map(|(_,s)| s.clone()).collect();
         }
     }
-    fn downloads_columns(&self) -> bool { self.page == Page::Files && self.file_tabs.tab == file_tabs::Tab::Downloads }
-    fn row_top(&self) -> usize { ROW_TOP + self.file_scope_height() + if self.page == Page::Windows || self.downloads_columns() { WINDOW_COLUMNS_HEIGHT } else { 0 } }
+    fn dated_columns(&self) -> bool { self.page == Page::Files && self.file_tabs.tab.dated() }
+    fn row_top(&self) -> usize { ROW_TOP + self.file_scope_height() + if self.page == Page::Windows || self.dated_columns() { WINDOW_COLUMNS_HEIGHT } else { 0 } }
     fn visible(&self) -> usize { self.window.as_ref().map(|w| ((w.inner_size().height as usize).saturating_sub(((self.row_top() + 42) as f64 * (w.scale_factor() * self.gui_scale)).round() as usize) / (26.0 * (w.scale_factor() * self.gui_scale)).round().max(1.0) as usize).max(1)).unwrap_or(1) }
     fn adjust(&mut self) {
         self.selected = self.selected.min(self.cached.len().saturating_sub(1));
@@ -424,6 +494,7 @@ impl Picker {
     }
 
     fn show_drives(&mut self) {
+        if self.network_active() { self.show_network_shares(); return; }
         let entries = match selio::files::locations() {
             Ok(entries) => entries,
             Err(e) => { self.error = crate::diagnostic::message("Location listing failed", &e); return; }
@@ -439,6 +510,24 @@ impl Picker {
         self.refresh();
     }
     fn resume_files(&mut self, location: Option<PathBuf>) {
+        if self.page == Page::Drives && self.file_tabs.tab == file_tabs::Tab::Network {
+            let (_, query) = self.file_tabs.resume(None);
+            if let Some(root) = location { self.file_tabs.select_share(root); }
+            if let Some(scope) = self.file_tabs.current_share_scope() {
+                self.load_files(scope);
+            } else {
+                // Cancelling the first share selection returns to the empty
+                // Network tab, rather than immediately reopening the list.
+                self.reset_page(Page::Files);
+                self.file_root = None;
+                self.search = None; self.search_busy = false;
+                self.file_tabs.source_error = Some(format!("Choose a network share | {}", self.shortcuts.label(Action::Locations)));
+                self.search_settings = selio::config::search_settings(selio::search::Profile::Files).ok();
+                self.refresh();
+            }
+            self.restore_file_query(query);
+            return;
+        }
         let (tab, query) = self.file_tabs.resume(location);
         self.set_file_source(tab);
         self.restore_file_query(query);
@@ -498,7 +587,13 @@ impl Picker {
         let Some(entry) = self.cached.get(self.selected).cloned() else { return; };
 
         if self.page == Page::Drives {
-            self.resume_files(Some(PathBuf::from(entry)));
+            if self.file_tabs.tab == file_tabs::Tab::Network {
+                if let Some((_, root)) = self.file_tabs.share_entries().into_iter().find(|(label, _)| label == &entry) {
+                    self.resume_files(Some(root));
+                }
+            } else {
+                self.resume_files(Some(PathBuf::from(entry)));
+            }
             return;
         }
         if self.page == Page::Windows {
@@ -1037,7 +1132,7 @@ fn open_impl(passwords:bool, files:Option<PathBuf>, update_result: Option<(&str,
             (shortcuts::Bindings::default(), true)
         }
     };
-    let mut picker=Picker{pick,updater:None,gui_scale,shortcuts,shortcut_warning,help_offset:0,#[cfg(feature = "password-edit")] management:Default::default(),#[cfg(feature = "password-edit")] field:None,#[cfg(feature = "password-edit")] deletion:None,window:None,surface:None,font,fatal_error:None,manager:None,password_list:None,application_list:None,application_launch:None,applications:Vec::new(),application_rows:Vec::new(),window_list:None,windows:Vec::new(),window_rows:Vec::new(),window_discovery_error:None,default_editor:"System default".into(),copy_result:None,entries:menu_entries(),query:TextEdit::default(),selected:0,offset:0,mouse:(0.0,0.0),error:String::new(),page:Page::Menu,direct_mode:passwords || files.is_some() || apps.is_some(),editors:Default::default(),editor_completion:None,file_root:None,file_tabs:Default::default(),modifiers:ModifiersState::empty(),focused:false,help:false,search:None,search_settings:None,compiled_search:None,generation:0,search_busy:false,count:0,cached:Vec::new(),file_rows:Vec::new(),file_dates:Vec::new()};
+    let mut picker=Picker{pick,updater:None,gui_scale,shortcuts,shortcut_warning,help_offset:0,#[cfg(feature = "password-edit")] management:Default::default(),#[cfg(feature = "password-edit")] field:None,#[cfg(feature = "password-edit")] deletion:None,window:None,surface:None,font,fatal_error:None,manager:None,password_list:None,application_list:None,application_launch:None,applications:Vec::new(),application_rows:Vec::new(),window_list:None,windows:Vec::new(),window_rows:Vec::new(),window_discovery_error:None,default_editor:"System default".into(),copy_result:None,entries:menu_entries(),query:TextEdit::default(),selected:0,offset:0,mouse:(0.0,0.0),error:String::new(),page:Page::Menu,direct_mode:passwords || files.is_some() || apps.is_some(),editors:Default::default(),editor_completion:None,file_root:None,file_tabs:Default::default(),network_list:None,modifiers:ModifiersState::empty(),focused:false,help:false,search:None,search_settings:None,compiled_search:None,generation:0,search_busy:false,count:0,cached:Vec::new(),file_rows:Vec::new(),file_dates:Vec::new()};
     picker.refresh();
     if passwords {picker.load();}
     match apps { Some(Page::Applications) => picker.load_applications(), Some(Page::Windows) => picker.load_windows(), _ => {} }

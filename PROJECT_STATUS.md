@@ -268,3 +268,10 @@ The corrected portal activation passed the user's Debian test (86/104 Rust
 tests, three Python tests and install). Add a Downloads-only Modified column
 in Files and Pick, carrying the scan's exact timestamps through bounded
 snapshots and formatting them in local time. No portal or updater changes.
+
+
+Downloads date accepted on Debian (88/106) and Windows (87/104, commit
+40d8038, missing shared tab module included). Add Network source reusing
+the dated list and file search. The user requested automatic detection of
+already-mounted SMB shares, not network browsing. Native Linux/Windows
+and macOS paths require verification after this patch.

@@ -246,3 +246,12 @@ Downloads snapshots carry date metadata in the same display order as their
 rows, including the creation-time fallback flag. The GUI formats the bounded
 snapshot once on receipt and draws a separate date column; ordinary Files
 and Recent carry no dates. Native local-time conversion adds no dependency.
+
+
+Network adds a fourth shared file source. A native mount/drive adapter
+reads already-connected storage without LAN discovery. The GUI receives
+share roots asynchronously through a single outstanding channel; it never
+joins the discovery worker. The share list uses native PathBuf identity,
+with labels solely for display, and the existing location page. A separate
+remembered share root and nested scope keep Network independent of Files.
+The existing Downloads date-sorted scan and snapshot renderer are reused.

@@ -10,6 +10,7 @@ pub mod config;
 pub mod generator;
 pub mod file_search;
 pub mod pick_sources;
+pub mod network;
 pub mod search;
 // Preserve Selio's public compatibility API and its established AND-term,
 // overlapping fragment highlighting and case-sensitive natural ordering.

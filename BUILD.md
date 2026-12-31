@@ -285,7 +285,7 @@ remain unchanged (including extended-length paths).
 
 
 ### Shared tabs in ordinary Files
-Run from the main menu and using the direct Files shortcut. Cycle all three
+Run from the main menu and using the direct Files shortcut. Cycle all four
 tabs with Tab, Shift+Tab and mouse clicks, keeping the query. Verify that
 Space still inserts a space in ordinary Files, while Enter, mouse click,
 Alt+Enter and Ctrl+C retain original file-opening/path-copy behaviour.
@@ -347,3 +347,17 @@ the OS file properties; a creation-time fallback has an asterisk and
 an unknown timestamp has a dash. Test clicking, keyboard range selection,
 scrolling and switching to Files/Recent (no date column there). Repeat on
 Windows to verify native time zone conversion.
+
+
+### Network tab
+Test with an already-mounted SMB share (Debian: `findmnt -t cifs,smb3`;
+Windows: a mapped remote drive; macOS: an smbfs volume). With one share,
+Network opens the share root and shows the Modified column. With several,
+select by path in the temporary share list; Escape returns without closing
+the app. Ctrl+D or the path header reopens the list. Navigate to a nested
+directory, Alt+Up back to the root and again to the share list; switch back
+to Files and verify its remembered scope is independent. Test search,
+multiple selection in Pick, a returned native file path, no shares and a
+disconnected share: tab switching/closing must remain responsive during
+discovery and scanning. Explicit file opening or confirmation can still
+wait on the OS. Native macOS build/run remains to be verified.
