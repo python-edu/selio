@@ -175,10 +175,18 @@ keeping the visible result list bounded.
   editing retains spaces and Ctrl+Space toggles independently. Escape
   cancels temporary views first, clears a nonempty selection next, and only
   closes the picker when nothing is marked. Cancellation emits no paths.
-- Files / Recent / Downloads tabs preserve marked files and query. Use
+- Files / Recent / Downloads tabs are shared by ordinary Files and Pick;
+  retain each source scope and the query, with marked files only in Pick. Use
   native download-directory resolution (localized or redirected paths),
+  newest-first Downloads browsing for an empty search (modification time or
+  creation fallback; configured matching for nonempty queries),
   system recent history without creating new history, and show empty or
   unavailable sources honestly. Default dark unless the system prefers
   light; support TOML override. Support Linux X11 and Wayland through XDG FileChooser,
   preserve other portal interfaces and previous backend, and support
   Windows with an appropriate native integration. macOS remains planned.
+
+
+- Global file chooser must be opt-in (default system) and reversible, with
+  GTK fallback for unsupported requests in the Debian pilot. Do not claim
+  coverage of direct toolkit dialogs or unsupported desktops.

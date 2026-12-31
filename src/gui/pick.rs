@@ -5,19 +5,6 @@ use selio::files::EntryKind;
 
 pub(super) type Row = (PathBuf, EntryKind);
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(super) enum Tab { Files, Recent, Downloads }
-impl Tab {
-    pub(super) const ALL: [Self; 3] = [Self::Files, Self::Recent, Self::Downloads];
-    pub(super) fn label(self) -> &'static str {
-        match self { Self::Files => "Files", Self::Recent => "Recent", Self::Downloads => "Downloads" }
-    }
-    pub(super) fn next(self, reverse: bool) -> Self {
-        let index = Self::ALL.iter().position(|&t| t == self).unwrap();
-        Self::ALL[(index + if reverse { 2 } else { 1 }) % 3]
-    }
-}
-
 fn same_path(a: &Path, b: &Path) -> bool {
     if a == b { return true; }
     #[cfg(windows)]
@@ -27,9 +14,6 @@ fn same_path(a: &Path, b: &Path) -> bool {
 }
 
 pub(super) struct State {
-    pub(super) tab: Tab,
-    pub(super) files_root: Option<PathBuf>,
-    pub(super) source_error: Option<String>,
     pub(super) multiple: bool,
     pub(super) list_focused: bool,
     paths: Vec<PathBuf>,
@@ -40,7 +24,7 @@ pub(super) struct State {
 
 impl State {
     pub(super) fn new(multiple: bool) -> Self {
-        Self { tab: Tab::Files, files_root: None, source_error: None, multiple, list_focused: true, paths: vec![], anchor: None, base: None, accepted: None }
+        Self { multiple, list_focused: true, paths: vec![], anchor: None, base: None, accepted: None }
     }
 
     pub(super) fn contains(&self, path: &Path) -> bool { self.paths.iter().any(|p| same_path(p, path)) }
@@ -151,14 +135,6 @@ mod tests {
     fn windows_verbatim_paths_match_native_sources() {
         assert!(same_path(Path::new(r"\\?\C:\Users\test\file.txt"), Path::new(r"C:\Users\test\file.txt")));
         assert!(same_path(Path::new(r"\\?\UNC\server\share\file.txt"), Path::new(r"\\server\share\file.txt")));
-    }
-
-    #[test]
-    fn tab_cycles_in_both_directions() {
-        assert_eq!(Tab::Files.next(false), Tab::Recent);
-        assert_eq!(Tab::Recent.next(false), Tab::Downloads);
-        assert_eq!(Tab::Downloads.next(false), Tab::Files);
-        assert_eq!(Tab::Files.next(true), Tab::Downloads);
     }
 
     #[test]

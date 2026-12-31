@@ -3,6 +3,7 @@
 set -eu
 cd "$(dirname "$0")/.."
 root=$PWD
+if command -v python3 >/dev/null 2>&1; then python3 -B tests/file-portal.py; fi
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 export HOME="$tmp/home with spaces"
@@ -44,7 +45,7 @@ printf 'settings\n' > "$HOME/.config/selio/config.toml"
 printf 'encrypted fixture\n' > "$HOME/.password-store/test.gpg"
 printf 'development binary\n' > "$tmp/development"
 ln -s "$tmp/development" "$HOME/.local/bin/selio"
-cp "$root/install.sh" "$root/uninstall.sh" "$root/i3-hotkeys.py" "$tmp/package/"
+cp "$root/install.sh" "$root/uninstall.sh" "$root/i3-hotkeys.py" "$root/file-portal.py" "$root/selio.portal" "$tmp/package/"
 cd "$tmp/package"
 # No binary: fail before modifying the old installation.
 if sh install.sh --binary; then exit 1; fi
@@ -61,6 +62,10 @@ test -x "$HOME/.local/bin/selio"
 cmp selio "$HOME/.local/bin/selio"
 test "$(cat "$tmp/development")" = 'development binary'
 test -f "$XDG_DATA_HOME/applications/selio.desktop"
+test -f "$HOME/.local/bin/selio-file-portal.py"
+test -f "$XDG_DATA_HOME/selio/selio.portal"
+test ! -e "$XDG_CONFIG_HOME/xdg-desktop-portal"
+test ! -e "$XDG_DATA_HOME/dbus-1/services"
 if command -v python3 >/dev/null 2>&1; then
     grep -Fx 'bindsym $mod+a exec --no-startup-id ~/.local/bin/selio apps' "$SELIO_TEST_I3_INCLUDE"
     grep -Fx 'bindsym $mod+d exec --no-startup-id ~/.local/bin/selio windows' "$SELIO_TEST_I3_INCLUDE"

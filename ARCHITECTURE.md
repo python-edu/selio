@@ -212,7 +212,9 @@ The root Escape handler clears the selection and anchor before guarded exit,
 without disturbing the temporary-view cancellation ordering.
 
 
-Picker tabs share Page::Files and one selection state. Files retains its
+Both ordinary Files and Pick share Page::Files and file_tabs::State for
+source navigation, suspension and restoring a query. Only Pick has an
+independent selection state. Files retains its
 last root, Downloads uses a native known-folder adapter, and Recent
 uses a bounded, cancellable history snapshot in file_search alongside
 the recursive scan backend. A tab change drops the previous worker and
@@ -222,3 +224,19 @@ order; nonempty queries use configured matching. XBEL is parsed as data
 SHGetKnownFolderPath plus a bounded hidden PowerShell reader for Recent
 shortcuts, never executing shortcut targets. The picker normalizes
 ordinary/verbatim Windows path representations for selection equality.
+
+
+Downloads shares the recursive source scan but keeps an independent,
+bounded newest-first browse top-k, merged across discovery batches. Only
+Downloads reads modification/creation metadata. A nonempty query still
+ranks the complete corpus using Rust Common; clearing it restores the
+date order without rescanning. No new dependencies.
+
+
+The optional Debian pilot uses a Python D-Bus backend and the existing
+synchronous Pick NUL-path protocol. It accepts calls only from the desktop
+portal and returns escaped file URIs. GTK remains the fallback for requests
+outside the supported open-file subset. The user-specific override preserves
+the effective preferred backend settings and stores an exact backup; conflicts
+are rejected rather than overwritten. No X11-specific input interception is
+used. The pilot has not yet been verified under Wayland.

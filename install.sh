@@ -51,3 +51,11 @@ if [ -f ./i3-hotkeys.py ]; then
         fi
     fi
 fi
+
+# Install dormant portal assets; never change the user's chooser here.
+if [ -f ./file-portal.py ] && [ -f ./selio.portal ]; then
+    install -m 644 ./file-portal.py "$bin/selio-file-portal.py"
+    portal_assets="${XDG_DATA_HOME:-$HOME/.local/share}/selio"
+    mkdir -p "$portal_assets"
+    install -m 644 ./selio.portal "$portal_assets/selio.portal"
+fi

@@ -20,6 +20,9 @@ fn exclusion_template(text: &str) -> io::Result<String> {
     if !doc.contains_key("use_exclusions") && !result.lines().any(|l| l.trim() == "# use_exclusions = true") {
         result = format!("{result}\n# Enable directory exclusions.\n# use_exclusions = true\n");
     }
+    if !doc.contains_key("global_file_chooser") && !result.lines().any(|l| l.trim_start().starts_with("# global_file_chooser =")) {
+        result.push_str("\n# Global file chooser (apply via Set or CLI, not by editing this line).\n# global_file_chooser = \"system\"\n");
+    }
     if !doc.contains_key("password_manager") && !result.lines().any(|l| l.trim() == "# password_manager = \"auto\"") {
         result.push_str("\n# Password manager: auto, pass, gopass.\n# password_manager = \"auto\"\n");
     }
@@ -382,7 +385,63 @@ fn password_manager_setting() {
     assert!(parse_password_manager("password_manager = true").is_err());
 }
 
+fn parse_global_file_chooser(text: &str) -> io::Result<String> {
+    let doc = parse(text)?;
+    match doc.get("global_file_chooser") {
+        None => Ok("system".into()),
+        Some(v) => v.as_str().filter(|s| matches!(*s, "system" | "selio"))
+            .map(str::to_owned).ok_or_else(|| io::Error::other("Invalid global_file_chooser")),
+    }
+}
+
+pub fn global_file_chooser() -> io::Result<String> { parse_global_file_chooser(&read()?) }
+
+pub fn global_file_chooser_label() -> io::Result<String> {
+    Ok(if global_file_chooser()? == "selio" { "Selio" } else { "System default" }.into())
+}
+
+fn apply_file_chooser(mode: &str) -> io::Result<()> {
+    #[cfg(target_os = "linux")]
+    {
+        let helper = crate::files::home()?.join(".local/bin/selio-file-portal.py");
+        let state = path()?.with_file_name("file-portal-state.json");
+        if mode == "system" && !state.exists() { return Ok(()); }
+        if !helper.is_file() { return Err(io::Error::other("Install the Selio portal helper first")); }
+        let output = std::process::Command::new("/usr/bin/python3").arg(helper)
+            .arg(if mode == "selio" { "enable" } else { "disable" }).output()?;
+        if !output.status.success() {
+            return Err(io::Error::other(String::from_utf8_lossy(&output.stderr).trim().to_owned()));
+        }
+        Ok(())
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        if mode == "system" { Ok(()) } else { Err(io::Error::other("Global file chooser unavailable on this platform")) }
+    }
+}
+
+pub fn save_global_file_chooser(mode: &str) -> io::Result<()> {
+    if !matches!(mode, "system" | "selio") { return Err(io::Error::other("Use system or selio")); }
+    let previous = global_file_chooser()?;
+    apply_file_chooser(mode)?;
+    let result = modify_config(|text| {
+        let mut doc = parse(text)?;
+        doc["global_file_chooser"] = toml_edit::value(mode);
+        Ok(doc.to_string())
+    });
+    if result.is_err() { apply_file_chooser(&previous)?; }
+    result
+}
+
+#[test]
+fn global_file_chooser_defaults_and_validation() {
+    assert_eq!(parse_global_file_chooser("").unwrap(), "system");
+    assert_eq!(parse_global_file_chooser("global_file_chooser = \"selio\"").unwrap(), "selio");
+    assert!(parse_global_file_chooser("global_file_chooser = true").is_err());
+}
+
 pub fn restore_all_defaults() -> io::Result<()> {
+    apply_file_chooser("system")?;
     modify_config(|_| exclusion_template(TEMPLATE))
 }
 

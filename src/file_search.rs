@@ -1,5 +1,5 @@
 //! Background discovery and shared search. GUI reads only bounded snapshots.
-use std::{path::PathBuf, sync::{Arc, Mutex, Condvar, mpsc, atomic::{AtomicBool, Ordering}}, thread, time::{Duration, Instant}};
+use std::{path::PathBuf, sync::{Arc, Mutex, Condvar, mpsc, atomic::{AtomicBool, Ordering}}, thread, time::{Duration, Instant, SystemTime}};
 use crate::{files::EntryKind, search::{CandidateCorpus, Query, Settings}};
 
 const BATCH: usize = 4096;
@@ -14,11 +14,17 @@ type State = Arc<(Mutex<Shared>, Condvar)>;
 pub struct Search { state: State, scan_cancel: Arc<AtomicBool> }
 impl Search {
     pub fn start(root: PathBuf, settings: Settings) -> Self {
+        Self::start_scan(root, settings, false)
+    }
+    pub fn start_downloads(root: PathBuf, settings: Settings) -> Self {
+        Self::start_scan(root, settings, true)
+    }
+    fn start_scan(root: PathBuf, settings: Settings, newest_first: bool) -> Self {
         let state = Arc::new((Mutex::new(Shared::default()), Condvar::new()));
         let scan_cancel = Arc::new(AtomicBool::new(false));
         let shared = state.clone();
         let token = scan_cancel.clone();
-        thread::spawn(move || run(root, settings, shared, token));
+        thread::spawn(move || run(root, settings, shared, token, newest_first));
         Self { state, scan_cancel }
     }
     pub fn start_recent(settings: Settings) -> Self {
@@ -108,7 +114,23 @@ fn merge(query: &Query, labels: &[String], top: &[usize], new: std::ops::Range<u
     Ok((result.hits.iter().map(|h| indices[h.index]).collect(), count))
 }
 
-fn run(root: PathBuf, settings: Settings, state: State, scan_cancel: Arc<AtomicBool>) {
+// Prefer the last modification time; fall back to creation time.
+fn download_time(path: &std::path::Path) -> Option<SystemTime> {
+    let metadata = std::fs::symlink_metadata(path).ok()?;
+    metadata.modified().or_else(|_| metadata.created()).ok()
+}
+
+// The date order is a separate, bounded top-k of the complete discovery
+// stream. It must not be built by reordering only the alphabetic search hits.
+// Equal dates have deterministic native-path order; unknown dates are last.
+fn merge_newest(top: &mut Vec<usize>, dates: &[Option<SystemTime>],
+    entries: &[(PathBuf, EntryKind)], new: std::ops::Range<usize>, limit: usize) {
+    top.extend(new);
+    top.sort_unstable_by(|&a, &b| dates[b].cmp(&dates[a]).then_with(|| entries[a].0.cmp(&entries[b].0)));
+    top.truncate(limit);
+}
+
+fn run(root: PathBuf, settings: Settings, state: State, scan_cancel: Arc<AtomicBool>, newest_first: bool) {
     let (tx, rx) = mpsc::sync_channel(256);
     let (err_tx, err_rx) = mpsc::channel();
     let scan_root = root.clone();
@@ -120,6 +142,9 @@ fn run(root: PathBuf, settings: Settings, state: State, scan_cancel: Arc<AtomicB
     let mut entries = Vec::<(PathBuf, EntryKind)>::new();
     let mut labels = Vec::<String>::new();
     let mut corpus = None::<CandidateCorpus>;
+    let mut dates = Vec::<Option<SystemTime>>::new();
+    let mut newest_top = Vec::<usize>::new();
+    let mut date_browse = false;
     let mut scanning = true;
     let mut generation = u64::MAX;
     let mut cancel = Arc::new(AtomicBool::new(false));
@@ -138,6 +163,7 @@ fn run(root: PathBuf, settings: Settings, state: State, scan_cancel: Arc<AtomicB
         if let Some((new_generation, text, token)) = changed {
             generation = new_generation;
             cancel = token;
+            date_browse = newest_first && text.trim().is_empty();
             compiled = crate::search::compile(&text, settings).ok();
             query_error = if compiled.is_none() { "Invalid search query" } else { "" };
             top.clear(); count = 0; cursor = 0; dirty = true;
@@ -145,11 +171,13 @@ fn run(root: PathBuf, settings: Settings, state: State, scan_cancel: Arc<AtomicB
         }
         // Drain discovery independently of the active query, even if it is invalid.
         if scanning {
+            let start = entries.len();
             for _ in 0..BATCH {
                 match rx.try_recv() {
                     Ok((path, kind)) => {
                         if let Ok(relative) = path.strip_prefix(&root) {
                             labels.push(relative.to_string_lossy().into_owned());
+                            if newest_first { dates.push(download_time(&path)); }
                             entries.push((path, kind));
                         }
                     }
@@ -157,12 +185,18 @@ fn run(root: PathBuf, settings: Settings, state: State, scan_cancel: Arc<AtomicB
                     Err(mpsc::TryRecvError::Disconnected) => { scanning = false; dirty = true; break; }
                 }
             }
+            if newest_first && start < entries.len() {
+                merge_newest(&mut newest_top, &dates, &entries, start..entries.len(), settings.limit as usize);
+            }
         }
         if let Ok(e) = err_rx.try_recv() { scan_error = e; dirty = true; }
         let error = if query_error.is_empty() { scan_error.as_str() } else { query_error };
         if let Some(corpus) = &corpus {
             if dirty {
-                if let Some(query) = &compiled {
+                if date_browse {
+                    top.clone_from(&newest_top);
+                    count = entries.len();
+                } else if let Some(query) = &compiled {
                     let result = corpus.search_progressive(query, &cancel, &mut |result| {
                         let top = result.hits.iter().map(|h| h.index).collect::<Vec<_>>();
                         publish(&state, generation, corpus.values(), &entries, &top, result.total_matches, true, error);
@@ -177,7 +211,10 @@ fn run(root: PathBuf, settings: Settings, state: State, scan_cancel: Arc<AtomicB
         } else {
             let end = (cursor + BATCH).min(entries.len());
             if cursor < end {
-                if let Some(query) = &compiled {
+                if date_browse {
+                    top.clone_from(&newest_top);
+                    count = entries.len();
+                } else if let Some(query) = &compiled {
                     let Ok((next, new_count)) = merge(query, &labels, &top, cursor..end, &cancel) else { continue; };
                     top = next; count += new_count;
                 }
@@ -209,6 +246,21 @@ fn run(root: PathBuf, settings: Settings, state: State, scan_cancel: Arc<AtomicB
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn newest_top_k_keeps_complete_discovery_ordering() {
+        let entries = ["a-old", "z-new", "b-new", "unknown", "c-mid"]
+            .map(|name| (PathBuf::from(name), EntryKind::File));
+        let stamp = |seconds| Some(std::time::UNIX_EPOCH + Duration::from_secs(seconds));
+        let dates = [stamp(1), stamp(3), stamp(3), None, stamp(2)];
+        let mut top = vec![];
+        merge_newest(&mut top, &dates, &entries, 0..2, 3);
+        merge_newest(&mut top, &dates, &entries, 2..5, 3);
+        assert_eq!(top, vec![2, 1, 4]);
+        let mut all = vec![];
+        merge_newest(&mut all, &dates, &entries, 0..5, 5);
+        assert_eq!(all, vec![2, 1, 4, 0, 3]);
+    }
+
     #[test]
     fn merging_preserves_shared_ranking_count_and_indices() {
         use rust_common_search::{Mode, Profile, Sort};
@@ -263,6 +315,34 @@ mod tests {
         assert!(recovered.error.is_empty());
         assert_eq!(recovered.count, 1);
         assert_eq!(recovered.rows[0].1, root.path().join(name));
+    }
+
+    #[test]
+    fn downloads_empty_query_is_newest_then_searches_entire_scope() {
+        let root = tempfile::tempdir().unwrap();
+        let mut expected = Vec::new();
+        for name in ["z-first.txt", "a-second.txt", "m-third.txt"] {
+            let path = root.path().join(name);
+            std::fs::write(&path, "").unwrap();
+            expected.push(path);
+        }
+        // Compare timestamps actually available on this filesystem. Their
+        // resolution and creation-time support vary between Linux and Windows.
+        expected.sort_by(|a, b| download_time(b).cmp(&download_time(a)).then_with(|| a.cmp(b)));
+        let settings = Settings { mode: crate::search::Mode::Regex, limit: 1,
+            ..Settings::preset(crate::search::Profile::Files) };
+        let search = Search::start_downloads(root.path().into(), settings);
+        let all = wait_final(&search, search.query(""));
+        assert_eq!(all.count, 3);
+        assert_eq!(all.rows.len(), 1);
+        assert_eq!(all.rows[0].1, expected[0]);
+        let other = expected[2].file_name().unwrap().to_str().unwrap();
+        let matched = wait_final(&search, search.query(&format!("^{}$", other.replace('.', r"\."))));
+        assert_eq!(matched.count, 1);
+        assert_eq!(matched.rows[0].1, expected[2]);
+        let all = wait_final(&search, search.query(""));
+        assert_eq!(all.count, 3);
+        assert_eq!(all.rows[0].1, expected[0]);
     }
 
     #[test]

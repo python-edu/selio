@@ -21,9 +21,9 @@ fn fit_column(font: &ScaledFont, value: &str, width: usize) -> String {
 // Only data lists have a useful count; menus and input screens show actions.
 fn footer_text(page: Page, count: usize, cached: usize, busy: bool, exclusions: Option<&str>) -> String {
     match page {
-        Page::Files if busy => format!("{count} results | Scanning... | Esc"),
-        Page::Files if count > cached => format!("{count} results (showing {cached}) | Enter | Esc"),
-        Page::Files => format!("{count} results | Enter | Esc"),
+        Page::Files if busy => format!("{count} results | Scanning... | Tab | Esc"),
+        Page::Files if count > cached => format!("{count} results (showing {cached}) | Tab | Enter | Esc"),
+        Page::Files => format!("{count} results | Tab | Enter | Esc"),
         Page::Applications if busy => "Loading applications... | Tab | Esc".into(),
         Page::Applications if count > cached => format!("{count} applications (showing {cached}) | Tab | Enter | Esc"),
         Page::Applications => format!("{count} applications | Tab | Enter | Esc"),
@@ -105,6 +105,7 @@ impl Picker {
                 lines.push((self.shortcuts.label(Action::Parent), "Parent directory"));
             }
             Page::Files => {
+                lines.push(row("Tab / Shift+Tab", "Files / Recent / Downloads"));
                 lines.push(row("Enter", "Open file / enter directory"));
                 for (action, description) in [
                     (Action::Locations, "Choose location (or click path header)"),
@@ -160,6 +161,7 @@ impl Picker {
                 ("Editor", selio::config::editor().map(|args| if args.is_empty() { self.default_editor.clone() } else { shlex::try_join(args.iter().map(String::as_str)).unwrap_or_else(|_| "Invalid".into()) }).unwrap_or_else(|_| "Error".into())),
                 ("Hidden files", yes_no(selio::config::hidden("hidden_files"))),
                 ("Hidden directories", yes_no(selio::config::hidden("hidden_directories"))),
+                ("Global file chooser", selio::config::global_file_chooser_label().unwrap_or_else(|_| "Error".into())),
                 ("Password manager", selio::pass::Manager::setting_label().unwrap_or_else(|_| "Error".into())),
                 ("Use exclusions", yes_no(selio::config::use_exclusions())),
                 ("Excluded directories", selio::config::exclusions().map(|v| v.len().to_string()).unwrap_or_else(|_| "Error".into())),
@@ -169,6 +171,7 @@ impl Picker {
                 Page::Settings(Editor) => selio::config::editor().ok().and_then(|args| if args.is_empty() { Some(self.default_editor.clone()) } else { shlex::try_join(args.iter().map(String::as_str)).ok() }),
                 Page::Settings(HiddenFiles | HiddenDirectories) => selio::config::hidden(if self.page == Page::Settings(HiddenFiles) { "hidden_files" } else { "hidden_directories" }).ok().map(|v| if v { "Yes" } else { "No" }.to_owned()),
                 Page::Settings(UseExclusions) => selio::config::use_exclusions().ok().map(|v| if v { "Yes" } else { "No" }.to_owned()),
+                Page::Settings(GlobalFileChooser) => selio::config::global_file_chooser_label().ok(),
                 Page::Settings(PasswordManager) => selio::config::password_manager().ok(),
                 _ => None,
             };
@@ -182,9 +185,10 @@ impl Picker {
         #[cfg(feature = "password-edit")]
         let delete_label = self.delete_hint_label();
         let row_top = self.row_top();
-        let pick_mode = self.page == Page::Files && self.pick.is_some();
-        let pick_tab = self.pick.as_ref().map(|pick| pick.tab);
-        let scope_shift = self.pick_scope_height();
+        let file_mode = self.page == Page::Files;
+        let pick_mode = file_mode && self.pick.is_some();
+        let file_tab = self.file_tabs.tab;
+        let scope_shift = self.file_scope_height();
         let pick_count = self.pick.as_ref().map_or(0, |pick| pick.count());
         let surface = self.surface.as_mut().ok_or("No surface")?;
         surface.resize(w,h).map_err(|e| e.to_string())?;
@@ -232,15 +236,14 @@ impl Picker {
             window_border(&mut buf,w,h);
             return buf.present().map_err(|e| e.to_string());
         }
-        let scope = self.file_root.as_ref().map(|p| format!("{}: {}", if pick_mode { "Select files" } else { "Scope" }, selio::files::display_path(p))).unwrap_or_default();
         #[cfg(feature = "password-edit")]
         let manage_heading = self.management.heading();
-        let heading = if self.page == Page::Files {&scope} else if self.page == Page::Passwords {"Passwords"} else if self.page == Page::Applications {"Applications"} else if self.page == Page::Windows {"Running apps"} else {match self.page {Page::Drives => "Files / Locations",#[cfg(feature = "password-edit")] Page::Manage => &manage_heading,Page::Settings(Root) =>"Set",Page::Settings(Editor) =>"Set / Editor",Page::Settings(ManualEditor) =>"Set / Editor / Manual",Page::Settings(HiddenFiles) =>"Set / Hidden files",Page::Settings(HiddenDirectories) =>"Set / Hidden directories",Page::Settings(Exclusions) =>"Set / Excluded directories",Page::Settings(AddExclusion) =>"Set / Exclusions / Add",Page::Settings(RemoveExclusion) =>"Set / Exclusions / Remove",Page::Settings(UseExclusions) =>"Set / Use exclusions",Page::Settings(CurrentExclusions) =>"Set / Current exclusions",Page::Settings(PasswordManager) =>"Set / Password manager",Page::Settings(RestoreDefaults) =>"Set / Restore all defaults",_=>"Selio"}};
-        let split = if self.page == Page::Files { heading.find(": ").map(|i| i+2) } else { heading.rfind(" / ").map(|i| i+3) };
-        if pick_mode {
-            let positions = super::pick_tab_positions(font);
+        let heading = if file_mode {"Files"} else if self.page == Page::Passwords {"Passwords"} else if self.page == Page::Applications {"Applications"} else if self.page == Page::Windows {"Running apps"} else {match self.page {Page::Drives => "Files / Locations",#[cfg(feature = "password-edit")] Page::Manage => &manage_heading,Page::Settings(Root) =>"Set",Page::Settings(Editor) =>"Set / Editor",Page::Settings(ManualEditor) =>"Set / Editor / Manual",Page::Settings(HiddenFiles) =>"Set / Hidden files",Page::Settings(HiddenDirectories) =>"Set / Hidden directories",Page::Settings(Exclusions) =>"Set / Excluded directories",Page::Settings(AddExclusion) =>"Set / Exclusions / Add",Page::Settings(RemoveExclusion) =>"Set / Exclusions / Remove",Page::Settings(UseExclusions) =>"Set / Use exclusions",Page::Settings(CurrentExclusions) =>"Set / Current exclusions",Page::Settings(PasswordManager) =>"Set / Password manager",Page::Settings(GlobalFileChooser) =>"Set / Global file chooser",Page::Settings(RestoreDefaults) =>"Set / Restore all defaults",_=>"Selio"}};
+        let split = heading.rfind(" / ").map(|i| i+3);
+        if file_mode {
+            let positions = super::file_tab_positions(font);
             for (index, (tab, start, width)) in positions.into_iter().enumerate() {
-                let active = pick_tab == Some(tab);
+                let active = file_tab == tab;
                 let color = if active { 0xffaa50 } else { 0xa0a4aa };
                 header_text(&mut buf,w,h,font,start,tab.label(),color);
                 if active {
@@ -280,8 +283,8 @@ impl Picker {
         text(&mut buf,w,h,font,hint_x,px(31),hint,0xaaaaaa);
 
         if h >= px(48) { buf[px(46)*w..px(48)*w].fill(0x494c50); }
-        if pick_mode {
-            let scope = if pick_tab == Some(super::pick::Tab::Recent) { "System recent file history".to_owned() }
+        if file_mode {
+            let scope = if file_tab == super::file_tabs::Tab::Recent { "System recent file history".to_owned() }
                 else { self.file_root.as_ref().map(|p| selio::files::display_path(p)).unwrap_or_else(|| "Location unavailable".into()) };
             let scope = fit_column(font,&scope,w.saturating_sub(px(40)));
             text(&mut buf,w,h,font,px(20),px(67),&scope,0xc5ad78);
@@ -422,16 +425,16 @@ mod tests {
         let status = Some("Exclusions: enabled");
         for page in [Page::Menu, Page::Settings(Root), Page::Settings(Editor),
             Page::Settings(HiddenFiles), Page::Settings(HiddenDirectories),
-            Page::Settings(UseExclusions), Page::Settings(PasswordManager), Page::Settings(RestoreDefaults)] {
+            Page::Settings(UseExclusions), Page::Settings(PasswordManager), Page::Settings(GlobalFileChooser), Page::Settings(RestoreDefaults)] {
             assert_eq!(footer_text(page, 5, 5, false, None), "Enter | Esc");
         }
         assert_eq!(footer_text(Page::Settings(Exclusions), 5, 5, false, status), "Exclusions: enabled | Esc");
         assert_eq!(footer_text(Page::Settings(CurrentExclusions), 13, 13, false, status), "13 matching names | Exclusions: enabled | Esc");
         assert_eq!(footer_text(Page::Settings(RemoveExclusion), 13, 13, false, None), "13 matching names | Enter | Esc");
         assert_eq!(footer_text(Page::Settings(AddExclusion), 0, 0, false, None), "Enter: Add | Esc");
-        assert_eq!(footer_text(Page::Files, 4, 4, false, None), "4 results | Enter | Esc");
-        assert_eq!(footer_text(Page::Files, 1500, 1000, false, None), "1500 results (showing 1000) | Enter | Esc");
-        assert_eq!(footer_text(Page::Files, 4, 4, true, None), "4 results | Scanning... | Esc");
+        assert_eq!(footer_text(Page::Files, 4, 4, false, None), "4 results | Tab | Enter | Esc");
+        assert_eq!(footer_text(Page::Files, 1500, 1000, false, None), "1500 results (showing 1000) | Tab | Enter | Esc");
+        assert_eq!(footer_text(Page::Files, 4, 4, true, None), "4 results | Scanning... | Tab | Esc");
         assert_eq!(footer_text(Page::Applications, 0, 0, true, None), "Loading applications... | Tab | Esc");
         assert_eq!(footer_text(Page::Applications, 4, 4, false, None), "4 applications | Tab | Enter | Esc");
         assert_eq!(footer_text(Page::Windows, 4, 4, false, None), "4 windows | Tab | Enter | Esc");

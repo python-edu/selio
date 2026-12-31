@@ -14,6 +14,7 @@ mod view;
 mod background;
 mod updater;
 mod pick;
+mod file_tabs;
 #[cfg(feature = "password-edit")]
 mod management;
 #[cfg(feature = "password-edit")]
@@ -27,7 +28,7 @@ use background::{PasswordList, ApplicationList, WindowList, ListJob};
 const HEADER_EXTRA: usize = 14;
 const ROW_TOP: usize = 74 + HEADER_EXTRA;
 const WINDOW_COLUMNS_HEIGHT: usize = 26;
-const PICK_SCOPE_HEIGHT: usize = 26;
+const FILE_SCOPE_HEIGHT: usize = 26;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Page { Menu, Files, Drives, Passwords, Applications, Windows, Settings(SettingsPage), #[cfg(feature = "password-edit")] Manage }
@@ -36,7 +37,7 @@ enum Page { Menu, Files, Drives, Passwords, Applications, Windows, Settings(Sett
 enum SettingsPage {
     Root, Editor, ManualEditor, HiddenFiles, HiddenDirectories, Exclusions,
     AddExclusion, RemoveExclusion, UseExclusions, CurrentExclusions,
-    PasswordManager, RestoreDefaults,
+    PasswordManager, GlobalFileChooser, RestoreDefaults,
 }
 
 impl SettingsPage {
@@ -47,7 +48,7 @@ impl SettingsPage {
             ManualEditor => Page::Settings(Editor),
             AddExclusion | RemoveExclusion | CurrentExclusions => Page::Settings(Exclusions),
             Editor | HiddenFiles | HiddenDirectories | Exclusions | UseExclusions
-            | PasswordManager | RestoreDefaults => Page::Settings(Root),
+            | PasswordManager | GlobalFileChooser | RestoreDefaults => Page::Settings(Root),
         }
     }
 }
@@ -89,7 +90,7 @@ struct Picker {
     editors: std::collections::HashMap<String, Vec<String>>,
     editor_completion: Option<editor::Completion>,
     file_root: Option<PathBuf>,
-    saved_files: Option<(PathBuf, String)>,
+    file_tabs: file_tabs::State,
     modifiers: ModifiersState,
     focused: bool,
     help: bool,
@@ -157,7 +158,7 @@ impl Picker {
         if self.help || self.copy_result.is_some() { return false; }
         let Some(window) = &self.window else { return false; };
         let font = render::ScaledFont { font: &self.font, scale: (window.scale_factor()*self.gui_scale) as f32 };
-        let shift = self.pick_scope_height();
+        let shift = self.file_scope_height();
         let area = Self::query_area(self.page, &font, window.inner_size().width as usize, shift);
         let mut point = self.mouse;
         if matches!(action, Pointer::Press(_)) {
@@ -249,46 +250,46 @@ impl Picker {
 
     fn load_files(&mut self, root: PathBuf) {
         self.reset_page(Page::Files);
-        if let Some(pick) = &mut self.pick {
-            pick.source_error = None;
-            if pick.tab == pick::Tab::Files { pick.files_root = Some(root.clone()); }
-        }
+        self.file_tabs.remember_root(&root);
         self.file_root = Some(root.clone());
         self.cached.clear(); self.file_rows.clear(); self.count = 0; self.search_busy = true; self.generation = 0;
         self.search = None;
         self.search_settings = selio::config::search_settings(selio::search::Profile::Files).ok();
         if let Some(settings) = self.search_settings {
-            self.search = Some(selio::file_search::Search::start(root, settings));
+            self.search = Some(if self.file_tabs.tab == file_tabs::Tab::Downloads {
+                selio::file_search::Search::start_downloads(root, settings)
+            } else {
+                selio::file_search::Search::start(root, settings)
+            });
         }
         self.refresh();
     }
-    fn pick_scope_height(&self) -> usize {
-        if self.page == Page::Files && self.pick.is_some() { PICK_SCOPE_HEIGHT } else { 0 }
+    fn file_scope_height(&self) -> usize {
+        if self.page == Page::Files { FILE_SCOPE_HEIGHT } else { 0 }
     }
 
-    fn set_pick_source(&mut self, tab: pick::Tab) {
-        let Some(pick) = &mut self.pick else { return; };
-        pick.tab = tab;
-        pick.source_error = None;
+    fn set_file_source(&mut self, tab: file_tabs::Tab) {
+        self.file_tabs.tab = tab;
+        self.file_tabs.source_error = None;
         match tab {
-            pick::Tab::Files => {
-                match pick.files_root.clone().map(Ok).unwrap_or_else(std::env::current_dir) {
+            file_tabs::Tab::Files => {
+                match self.file_tabs.files_root.clone().map(Ok).unwrap_or_else(std::env::current_dir) {
                     Ok(root) => { self.load_files(root); return; }
-                    Err(e) => { pick.source_error = Some(e.to_string()); }
+                    Err(e) => { self.file_tabs.source_error = Some(e.to_string()); }
                 }
             }
-            pick::Tab::Downloads => match selio::pick_sources::downloads() {
+            file_tabs::Tab::Downloads => match selio::pick_sources::downloads() {
                 Ok(root) => { self.load_files(root); return; }
-                Err(e) => { pick.source_error = Some(e.to_string()); }
+                Err(e) => { self.file_tabs.source_error = Some(e.to_string()); }
             },
-            pick::Tab::Recent => {}
+            file_tabs::Tab::Recent => {}
         }
         self.reset_page(Page::Files);
         self.file_root = None;
         self.cached.clear(); self.file_rows.clear(); self.count = 0;
         self.search = None; self.generation = 0; self.search_busy = false;
         self.search_settings = selio::config::search_settings(selio::search::Profile::Files).ok();
-        if tab == pick::Tab::Recent {
+        if tab == file_tabs::Tab::Recent {
             if let Some(settings) = self.search_settings {
                 self.search = Some(selio::file_search::Search::start_recent(settings));
                 self.search_busy = true;
@@ -297,14 +298,14 @@ impl Picker {
         self.refresh();
     }
 
-    fn switch_pick_tab(&mut self, tab: pick::Tab) {
-        if self.pick.as_ref().is_none_or(|pick| pick.tab == tab) { return; }
+    fn switch_file_tab(&mut self, tab: file_tabs::Tab) {
+        if self.file_tabs.tab == tab { return; }
         let query = self.query.as_str().to_owned();
-        self.set_pick_source(tab);
-        self.restore_pick_query(query);
+        self.set_file_source(tab);
+        self.restore_file_query(query);
     }
 
-    fn restore_pick_query(&mut self, query: String) {
+    fn restore_file_query(&mut self, query: String) {
         if !query.is_empty() {
             self.query.set(query);
             if let Some(pick) = &mut self.pick { pick.list_focused = false; }
@@ -312,10 +313,14 @@ impl Picker {
         }
     }
 
+    fn enter_file_directory(&mut self, directory: PathBuf) {
+        self.file_tabs.tab = file_tabs::Tab::Files;
+        self.load_files(directory);
+    }
+
     fn parent_scope(&mut self) {
         if let Some(parent) = self.file_root.as_ref().and_then(|p| p.parent()).map(|p| p.to_path_buf()) {
-            if let Some(pick) = &mut self.pick { pick.tab = pick::Tab::Files; }
-            self.load_files(parent);
+            self.enter_file_directory(parent);
         }
     }
     fn refresh(&mut self) {
@@ -323,7 +328,7 @@ impl Picker {
             self.cached.clear(); self.file_rows.clear(); self.application_rows.clear(); self.window_rows.clear(); self.count = 0;
             self.compiled_search = None;
             if self.page == Page::Files {
-                if let Some(error) = self.pick.as_ref().and_then(|pick| pick.source_error.as_ref()) {
+                if let Some(error) = self.file_tabs.source_error.as_ref() {
                     self.error = error.clone();
                     return;
                 }
@@ -395,7 +400,7 @@ impl Picker {
             self.cached = rows.into_iter().map(|(_,s)| s.clone()).collect();
         }
     }
-    fn row_top(&self) -> usize { ROW_TOP + self.pick_scope_height() + if self.page == Page::Windows { WINDOW_COLUMNS_HEIGHT } else { 0 } }
+    fn row_top(&self) -> usize { ROW_TOP + self.file_scope_height() + if self.page == Page::Windows { WINDOW_COLUMNS_HEIGHT } else { 0 } }
     fn visible(&self) -> usize { self.window.as_ref().map(|w| ((w.inner_size().height as usize).saturating_sub(((self.row_top() + 42) as f64 * (w.scale_factor() * self.gui_scale)).round() as usize) / (26.0 * (w.scale_factor() * self.gui_scale)).round().max(1.0) as usize).max(1)).unwrap_or(1) }
     fn adjust(&mut self) {
         self.selected = self.selected.min(self.cached.len().saturating_sub(1));
@@ -404,7 +409,7 @@ impl Picker {
     }
     fn menu(&mut self) {
         if self.page == Page::Files {
-            self.saved_files = self.file_root.clone().map(|root| (root, self.query.as_str().to_owned()));
+            self.file_tabs.suspend(self.query.as_str());
         }
         self.password_list = None;
         self.search = None;
@@ -421,8 +426,7 @@ impl Picker {
             Err(e) => { self.error = crate::diagnostic::message("Location listing failed", &e); return; }
         };
         if self.page == Page::Files {
-            let root = self.file_root.clone().or_else(|| self.pick.as_ref().and_then(|p| p.files_root.clone()));
-            self.saved_files = root.map(|root| (root, self.query.as_str().to_owned()));
+            self.file_tabs.suspend(self.query.as_str());
         }
         self.search = None;
         self.search_busy = false; self.count = 0;
@@ -432,28 +436,16 @@ impl Picker {
         self.refresh();
     }
     fn resume_files(&mut self, location: Option<PathBuf>) {
-        let chose_location = location.is_some();
-        match files_destination(self.saved_files.take(), location) {
-            Ok((root, query)) => {
-                let tab = self.pick.as_ref().map(|pick| pick.tab);
-                if !chose_location && matches!(tab, Some(pick::Tab::Recent | pick::Tab::Downloads)) {
-                    self.set_pick_source(tab.unwrap());
-                } else {
-                    if let Some(pick) = &mut self.pick { pick.tab = pick::Tab::Files; }
-                    self.load_files(root);
-                }
-                self.restore_pick_query(query);
-            }
-            Err(e) => self.error = crate::diagnostic::message("Operation failed", &e),
-        }
+        let (tab, query) = self.file_tabs.resume(location);
+        self.set_file_source(tab);
+        self.restore_file_query(query);
     }
     fn confirm_pick(&mut self, el: &ActiveEventLoop, force: bool) {
         let row = self.file_rows.get(self.selected).cloned();
         if !force {
             if let Some((path, _)) = &row {
                 if path.is_dir() {
-                    if let Some(pick) = &mut self.pick { pick.tab = pick::Tab::Files; }
-                    self.load_files(path.clone()); return;
+                    self.enter_file_directory(path.clone()); return;
                 }
             }
         }
@@ -526,7 +518,7 @@ impl Picker {
         }
         if self.page == Page::Files {
             if let Some(path) = self.file_rows.get(self.selected).map(|(path, _)| path.clone()) {
-                if path.is_dir() { self.load_files(path); return; }
+                if path.is_dir() { self.enter_file_directory(path); return; }
                 match selio::files::open(&path) {
                     Ok(()) => el.exit(),
                     Err(e) => {
@@ -741,16 +733,17 @@ impl ApplicationHandler for Picker {
             WindowEvent::ModifiersChanged(m)=>self.modifiers=m.state(),
             WindowEvent::KeyboardInput{event,is_synthetic,..} if event.state==ElementState::Pressed=>{
                 if !self.focused || is_synthetic || self.modifiers.super_key() { return; }
-                if self.page == Page::Files && self.pick.is_some() {
-                    if (self.modifiers.is_empty() || self.modifiers == ModifiersState::SHIFT)
-                        && event.logical_key == Key::Named(NamedKey::Tab) {
-                        if !event.repeat {
-                            let tab = self.pick.as_ref().unwrap().tab.next(self.modifiers.shift_key());
-                            self.switch_pick_tab(tab);
-                        }
-                        if let Some(w) = &self.window { w.request_redraw(); }
-                        return;
+                if self.page == Page::Files
+                    && (self.modifiers.is_empty() || self.modifiers == ModifiersState::SHIFT)
+                    && event.logical_key == Key::Named(NamedKey::Tab) {
+                    if !event.repeat {
+                        let tab = self.file_tabs.tab.next(self.modifiers.shift_key());
+                        self.switch_file_tab(tab);
                     }
+                    if let Some(w) = &self.window { w.request_redraw(); }
+                    return;
+                }
+                if self.page == Page::Files && self.pick.is_some() {
                     let movement = match &event.logical_key {
                         Key::Named(NamedKey::ArrowUp) => Some(self.selected.saturating_sub(1)),
                         Key::Named(NamedKey::ArrowDown) => Some(self.selected.saturating_add(1)),
@@ -856,7 +849,7 @@ impl ApplicationHandler for Picker {
                         if self.page == Page::Manage { self.manage_back(); if let Some(w)=&self.window {w.request_redraw();} return; }
 
                         if self.page == Page::Drives {
-                            if self.saved_files.is_some() { self.resume_files(None); } else { self.menu(); }
+                            if self.file_tabs.suspended() { self.resume_files(None); } else { self.menu(); }
                             if let Some(w)=&self.window {w.request_redraw();} return;
                         }
                         if let Page::Settings(page) = self.page { match page.parent() { Page::Settings(parent) => self.settings_page(parent), _ => self.menu() } } else if matches!(self.page, Page::Files | Page::Passwords | Page::Applications | Page::Windows) { self.menu(); } else { el.exit(); }
@@ -912,16 +905,16 @@ impl ApplicationHandler for Picker {
                         }
                     }
                 }
-                if self.page == Page::Files && self.pick.is_some() {
+                if self.page == Page::Files {
                     if let Some(w) = &self.window {
                         let font = render::ScaledFont { font: &self.font, scale: scale as f32 };
                         let (x, y) = self.mouse;
                         if y >= 0.0 && y < (46.0 * scale).round() {
                             let boundary = header_hint_x(w.inner_size().width as usize, scale, render::text_width(&font, self.help_hint()));
-                            let tab = pick_tab_positions(&font).into_iter().find(|(_, start, width)| {
+                            let tab = file_tab_positions(&font).into_iter().find(|(_, start, width)| {
                                 x >= *start as f64 && x < (*start + *width).min(boundary) as f64
                             }).map(|(tab, _, _)| tab);
-                            if let Some(tab) = tab { self.switch_pick_tab(tab); }
+                            if let Some(tab) = tab { self.switch_file_tab(tab); }
                             if let Some(w) = &self.window { w.request_redraw(); }
                             return;
                         }
@@ -929,12 +922,7 @@ impl ApplicationHandler for Picker {
                 }
                 if !self.help && self.page == Page::Files {
                     if let Some(w) = &self.window {
-                        let font = render::ScaledFont { font: &self.font, scale: scale as f32 };
-                        let (mut x, mut y) = scope_header_bounds(w.inner_size().width as usize, scale, render::text_width(&font, self.help_hint()));
-                        if self.pick.is_some() {
-                            x.end = (w.inner_size().width as usize).saturating_sub((20.0 * scale).round() as usize);
-                            y = (48.0 * scale).round() as usize..((48 + PICK_SCOPE_HEIGHT) as f64 * scale).round() as usize;
-                        }
+                        let (x, y) = scope_header_bounds(w.inner_size().width as usize, scale);
                         if self.mouse.0 >= x.start as f64 && self.mouse.0 < x.end as f64
                             && self.mouse.1 >= y.start as f64 && self.mouse.1 < y.end as f64 {
                             self.show_drives();
@@ -986,9 +974,9 @@ fn app_tab_positions(font: &render::ScaledFont) -> (usize,usize) {
     (left, second)
 }
 
-fn pick_tab_positions(font: &render::ScaledFont) -> Vec<(pick::Tab, usize, usize)> {
+fn file_tab_positions(font: &render::ScaledFont) -> Vec<(file_tabs::Tab, usize, usize)> {
     let mut left = (20.0 * font.scale).round() as usize;
-    pick::Tab::ALL.into_iter().map(|tab| {
+    file_tabs::Tab::ALL.into_iter().map(|tab| {
         let width = render::text_width_at(font, tab.label(), 19.0);
         let row = (tab, left, width);
         left += width + (36.0 * font.scale).round() as usize;
@@ -996,22 +984,14 @@ fn pick_tab_positions(font: &render::ScaledFont) -> Vec<(pick::Tab, usize, usize
     }).collect()
 }
 
-// Shared geometry: the clickable scope header ends before the help hint.
+// Shared header geometry. The scope row is below the tabs and help hint.
 fn header_hint_x(width: usize, scale: f64, hint_width: usize) -> usize {
     width.saturating_sub(hint_width.saturating_add((20.0 * scale).round() as usize))
 }
 
-fn scope_header_bounds(width: usize, scale: f64, hint_width: usize) -> (std::ops::Range<usize>, std::ops::Range<usize>) {
+fn scope_header_bounds(width: usize, scale: f64) -> (std::ops::Range<usize>, std::ops::Range<usize>) {
     let px = |n: f64| (n * scale).round() as usize;
-    (px(20.0)..header_hint_x(width, scale, hint_width).saturating_sub(px(8.0)), 0..px(46.0))
-}
-
-// A location filter is temporary; the original file query belongs to the file scope.
-fn files_destination(saved: Option<(PathBuf, String)>, location: Option<PathBuf>) -> io::Result<(PathBuf, String)> {
-    match saved {
-        Some((root, query)) => Ok((location.unwrap_or(root), query)),
-        None => Ok((match location { Some(root) => root, None => std::env::current_dir()? }, String::new())),
-    }
+    (px(20.0)..width.saturating_sub(px(20.0)), px(48.0)..px((48 + FILE_SCOPE_HEIGHT) as f64))
 }
 
 fn menu_entries() -> Vec<String> {
@@ -1054,7 +1034,7 @@ fn open_impl(passwords:bool, files:Option<PathBuf>, update_result: Option<(&str,
             (shortcuts::Bindings::default(), true)
         }
     };
-    let mut picker=Picker{pick,updater:None,gui_scale,shortcuts,shortcut_warning,help_offset:0,#[cfg(feature = "password-edit")] management:Default::default(),#[cfg(feature = "password-edit")] field:None,#[cfg(feature = "password-edit")] deletion:None,window:None,surface:None,font,fatal_error:None,manager:None,password_list:None,application_list:None,application_launch:None,applications:Vec::new(),application_rows:Vec::new(),window_list:None,windows:Vec::new(),window_rows:Vec::new(),window_discovery_error:None,default_editor:"System default".into(),copy_result:None,entries:menu_entries(),query:TextEdit::default(),selected:0,offset:0,mouse:(0.0,0.0),error:String::new(),page:Page::Menu,direct_mode:passwords || files.is_some() || apps.is_some(),editors:Default::default(),editor_completion:None,file_root:None,saved_files:None,modifiers:ModifiersState::empty(),focused:false,help:false,search:None,search_settings:None,compiled_search:None,generation:0,search_busy:false,count:0,cached:Vec::new(),file_rows:Vec::new()};
+    let mut picker=Picker{pick,updater:None,gui_scale,shortcuts,shortcut_warning,help_offset:0,#[cfg(feature = "password-edit")] management:Default::default(),#[cfg(feature = "password-edit")] field:None,#[cfg(feature = "password-edit")] deletion:None,window:None,surface:None,font,fatal_error:None,manager:None,password_list:None,application_list:None,application_launch:None,applications:Vec::new(),application_rows:Vec::new(),window_list:None,windows:Vec::new(),window_rows:Vec::new(),window_discovery_error:None,default_editor:"System default".into(),copy_result:None,entries:menu_entries(),query:TextEdit::default(),selected:0,offset:0,mouse:(0.0,0.0),error:String::new(),page:Page::Menu,direct_mode:passwords || files.is_some() || apps.is_some(),editors:Default::default(),editor_completion:None,file_root:None,file_tabs:Default::default(),modifiers:ModifiersState::empty(),focused:false,help:false,search:None,search_settings:None,compiled_search:None,generation:0,search_busy:false,count:0,cached:Vec::new(),file_rows:Vec::new()};
     picker.refresh();
     if passwords {picker.load();}
     match apps { Some(Page::Applications) => picker.load_applications(), Some(Page::Windows) => picker.load_windows(), _ => {} }
@@ -1068,14 +1048,14 @@ fn open_impl(passwords:bool, files:Option<PathBuf>, update_result: Option<(&str,
 mod tests {
     use super::*;
     #[test]
-    fn scope_header_geometry_excludes_help_and_query() {
-        assert_eq!(scope_header_bounds(720, 1.0, 65), (20..627, 0..46));
-        assert_eq!(scope_header_bounds(900, 1.25, 80), (25..785, 0..58));
-        assert_eq!(scope_header_bounds(1440, 2.0, 120), (40..1264, 0..92));
-        let (x, y) = scope_header_bounds(720, 1.0, 65);
-        assert!(x.contains(&200) && y.contains(&25));
-        assert!(!x.contains(&635) && !y.contains(&46));
-        assert!(scope_header_bounds(10, 1.0, 65).0.is_empty());
+    fn scope_header_geometry_excludes_tabs_help_and_query() {
+        assert_eq!(scope_header_bounds(720, 1.0), (20..700, 48..74));
+        assert_eq!(scope_header_bounds(900, 1.25), (25..875, 60..93));
+        assert_eq!(scope_header_bounds(1440, 2.0), (40..1400, 96..148));
+        let (x, y) = scope_header_bounds(720, 1.0);
+        assert!(x.contains(&200) && y.contains(&60));
+        assert!(!x.contains(&710) && !y.contains(&25) && !y.contains(&78));
+        assert!(scope_header_bounds(10, 1.0).0.is_empty());
     }
     #[test]
     fn direct_escape_preserves_subview_cancellation() {
@@ -1106,15 +1086,6 @@ mod tests {
         assert!(!quit_shortcut(&q, none, true));
     }
     #[test]
-    fn location_switch_preserves_file_query() {
-        let old = PathBuf::from("old");
-        let new = PathBuf::from("new");
-        let saved = Some((old.clone(), "numpy.py żółć".to_owned()));
-        assert_eq!(files_destination(saved.clone(), Some(new.clone())).unwrap(), (new.clone(), "numpy.py żółć".to_owned()));
-        assert_eq!(files_destination(saved, None).unwrap(), (old, "numpy.py żółć".to_owned()));
-        assert_eq!(files_destination(None, Some(new.clone())).unwrap(), (new, String::new()));
-    }
-    #[test]
     fn numeric_window_ids_are_stable_and_exact() {
         assert_eq!(numeric_window_index("3", 12), Some(Some(2)));
         assert_eq!(numeric_window_index(" 03 ", 12), Some(Some(2)));
@@ -1137,7 +1108,7 @@ mod tests {
         for page in [AddExclusion, RemoveExclusion, CurrentExclusions] {
             assert_eq!(page.parent(), Page::Settings(Exclusions));
         }
-        for page in [Editor, HiddenFiles, HiddenDirectories, Exclusions, UseExclusions, PasswordManager, RestoreDefaults] {
+        for page in [Editor, HiddenFiles, HiddenDirectories, Exclusions, UseExclusions, PasswordManager, GlobalFileChooser, RestoreDefaults] {
             assert_eq!(page.parent(), Page::Settings(Root));
         }
     }

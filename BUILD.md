@@ -282,3 +282,58 @@ The existing locked quick-xml version is a Linux-only direct dependency.
 Verify that the Windows file scope header and Recent labels use ordinary drive
 and UNC notation without a verbatim prefix. Actual selected native paths
 remain unchanged (including extended-length paths).
+
+
+### Shared tabs in ordinary Files
+Run from the main menu and using the direct Files shortcut. Cycle all three
+tabs with Tab, Shift+Tab and mouse clicks, keeping the query. Verify that
+Space still inserts a space in ordinary Files, while Enter, mouse click,
+Alt+Enter and Ctrl+C retain original file-opening/path-copy behaviour.
+Check Ctrl+D and the scope row (below tabs and F1), then Escape in Locations
+from Files, Recent and Downloads, including an empty query or unavailable
+Downloads. Selecting a location switches to Files. Enter a Downloads
+directory and cycle away/back: Downloads resets to its native directory;
+Files remembers the entered directory. Esc from a direct Files session
+quits, whereas Files entered via the menu returns to the menu and reopening
+restores the previous tab and query. Repeat existing Pick checks, including
+multi-selection/Space/Esc and stdout; no new dependencies or hotkeys.
+
+
+### Downloads chronological browse
+In both Files and Pick, create or download a new harmless file outside the
+alphabetic top hits and verify it appears first in Downloads when Search
+is empty. Browse a nested directory, test the result limit and search for
+an older file not shown initially. Clear the query to recover descending
+date order. Files and Recent must retain their own selection and sorting
+policies. Modification time is used where supported, otherwise creation
+time; equal dates use native path order and unknown dates are last.
+
+
+### Opt-in Debian i3 portal pilot
+
+Install Selio normally (the helper and descriptor are installed but dormant).
+On Debian with GTK as the FileChooser backend, install the system Python
+dependencies and register the static descriptor once:
+
+```sh
+sudo apt install python3-dbus python3-gi
+sudo install -Dm644 "${XDG_DATA_HOME:-$HOME/.local/share}/selio/selio.portal" \
+  /usr/share/xdg-desktop-portal/portals/selio.portal
+selio set global_file_chooser selio
+```
+
+Close active portal dialogs first. The helper restarts the user portal, not
+the desktop. Close/restart the browser if it caches portal discovery.
+Test uploading one and multiple files, cancel, verify save and directory
+selection still use GTK. Application-specific filters may also trigger GTK.
+To revert: `selio set global_file_chooser system`. Check the original portal
+config is restored byte-for-byte; if edited while active, the helper refuses
+to overwrite changes and retains its state and backups. For diagnostics:
+`journalctl --user -u xdg-desktop-portal.service -n 80 --no-pager`.
+The static descriptor may remain installed when disabled. It is not selected
+by default on i3. No system changes are made by ordinary installation.
+The opt-in helper currently requires an i3 session with GTK as the
+unambiguous or explicitly configured FileChooser backend. Other portal
+interfaces (for example Secret and ScreenCast) keep their existing selection. This is a D-Bus portal, not an X11 hook; Wayland
+sessions need separate integration and testing. The existing in-app updater
+only replaces the binary; use the full installer for the new portal assets.

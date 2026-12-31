@@ -231,3 +231,34 @@ Windows picker tabs were confirmed by the user at 656684f (80/97 tests).
 The Files header exposed the technical verbatim path prefix. Normalize
 standard Windows drive/UNC labels for presentation only, retaining the
 original native paths for file operations and caller output. Retest pending.
+
+
+## Shared Files tabs (pending native verification)
+
+At 2c9388b Windows path labels and both platform test suites were accepted
+(Linux 82/100, Windows 81/98). Expose Files/Recent/Downloads in ordinary Files
+and Pick through one tab-navigation state, preserving immediate file open
+vs caller-owned selection semantics. The user published Rust Common v0.1.3
+and requires updating all common dependencies and the lockfile when adding
+.gitignore support; do not reimplement that mechanism locally. Respect
+.gitignore in project searches, not general home/drive scans by default.
+This patch does not change Rust Common, the updater, theme or OS chooser.
+
+
+## Downloads browse order and Debian chooser pilot (pending native verification)
+
+Shared tabs accepted on Debian (83/101 tests and installation). Downloads
+now browses newest-first in both Files and Pick when no query is entered,
+using last modification time then creation time. Add opt-in
+Set / Global file chooser (system by default), with a Debian i3 GTK portal
+pilot. Only compatible OpenFile requests use Pick. Unsupported options,
+directory selection and save requests delegate to GTK. The user's prior
+portal config is backed up and restored on disabling. Installation itself
+does not enable the portal. Windows and other desktop integrations remain
+deferred; Wayland uses the same XDG protocol but requires native verification.
+
+
+The initial Debian pilot compiled and passed native Linux tests (86/104).
+The first activation discovered a separate GNOME Keyring Secret portal;
+allow unrelated portal descriptors and avoid introducing a catch-all default.
+Retain the previous GTK FileChooser requirement; show the setup error in GUI.

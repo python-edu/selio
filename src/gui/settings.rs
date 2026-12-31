@@ -6,8 +6,9 @@ impl Picker {
         if matches!(page, Root | Editor) { self.default_editor = selio::config::system_editor_label(); }
         self.reset_page(Page::Settings(page));
         self.entries = match page {
-            Root => vec!["Editor".into(), "Hidden files".into(), "Hidden directories".into(), "Excluded directories".into(), "Use exclusions".into(), "Password manager".into(), "Update".into(), "Restore all defaults".into()],
+            Root => vec!["Editor".into(), "Hidden files".into(), "Hidden directories".into(), "Excluded directories".into(), "Use exclusions".into(), "Password manager".into(), "Global file chooser".into(), "Update".into(), "Restore all defaults".into()],
             RestoreDefaults => vec!["Cancel".into(), "Confirm restore all defaults".into()],
+            GlobalFileChooser => if cfg!(target_os = "linux") { vec!["System default".into(), "Selio".into()] } else { vec!["System default".into()] },
             PasswordManager => vec!["auto".into(), "pass".into(), "gopass".into()],
             HiddenFiles | HiddenDirectories | UseExclusions => vec!["No".into(), "Yes".into()],
             Exclusions => vec!["Show current exclusions".into(), "Add directory name".into(), "Remove directory name".into(), "Clear list".into(), "Restore defaults".into()],
@@ -55,7 +56,7 @@ impl Picker {
         let Some(entry) = self.cached.get(self.selected).cloned() else { return; };
         if page == CurrentExclusions { return; }
         if page == Root && entry == "Update" { self.open_update(); return; }
-        if page == Root { self.settings_page(match entry.as_str() { "Editor" => Editor, "Hidden files" => HiddenFiles, "Hidden directories" => HiddenDirectories, "Excluded directories" => Exclusions, "Password manager" => PasswordManager, "Restore all defaults" => RestoreDefaults, _ => UseExclusions }); return; }
+        if page == Root { self.settings_page(match entry.as_str() { "Editor" => Editor, "Hidden files" => HiddenFiles, "Hidden directories" => HiddenDirectories, "Excluded directories" => Exclusions, "Password manager" => PasswordManager, "Global file chooser" => GlobalFileChooser, "Restore all defaults" => RestoreDefaults, _ => UseExclusions }); return; }
         if page == RestoreDefaults {
             if entry == "Confirm restore all defaults" {
                 match selio::config::restore_all_defaults() {
@@ -63,6 +64,13 @@ impl Picker {
                     Err(e) => self.error = crate::diagnostic::message("Operation failed", &e),
                 }
             } else { self.settings_page(Root); }
+            return;
+        }
+        if page == GlobalFileChooser {
+            match selio::config::save_global_file_chooser(if entry == "Selio" { "selio" } else { "system" }) {
+                Ok(()) => { self.settings_page(Root); self.error = "Global file chooser saved".into(); },
+                Err(e) => self.error = e.to_string().lines().next().unwrap_or("Portal setup failed").chars().take(160).collect(),
+            }
             return;
         }
         if page == PasswordManager {

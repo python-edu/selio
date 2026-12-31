@@ -199,7 +199,7 @@ or confirmation behavior.
 
 ### File search
 
-Files starts in the working directory on both platforms. Click the current path in the Files header (or press Ctrl+D) from any directory to list assigned drive letters (Windows), including mapped network drives, or root, home and mounted storage (Linux). Select a location with Enter or a click; the original file search query is applied to the new scope. Typing in the location list only filters locations. Escape in the location list restores the previous scope and query in either invocation mode. Escape in Files itself returns to the main menu or quits if Files was launched directly. Alt+Up navigates to the parent directory as before. Returning to Files within the same session restores the previous scope.
+Files starts in the working directory on both platforms. Use Tab, Shift+Tab or the header tabs **Files | Recent | Downloads** to switch sources. Recent and Downloads use the same native sources as the file picker described below. Search text stays active between tabs; Files remembers its last directory. Ordinary Files opens the selected file immediately, without marking files or returning paths. Click the current path below the tab bar (or press Ctrl+D) from any directory to list assigned drive letters (Windows), including mapped network drives, or root, home and mounted storage (Linux). Select a location with Enter or a click; the original file search query is applied to the new scope. Typing in the location list only filters locations. Escape in the location list restores the previous scope and query in either invocation mode. Escape in Files itself returns to the main menu or quits if Files was launched directly. Alt+Up navigates to the parent directory as before. Returning to Files from the main menu within the same session restores the previous tab, scope and query.
 
 Enter opens a text file with the configured editor; Alt+Enter uses the system association instead. If opening fails, Selio distinguishes an unavailable selected path, a missing configured editor and a failure to start an editor/terminal or system opener. A missing editor does not silently change the configuration. Verify Set / Editor or use Alt+Enter.
 
@@ -280,7 +280,8 @@ selection mode. It is synchronous, does not open files, and returns only
 confirmed paths via NUL-delimited stdout (native path bytes on Unix, UTF-8
 on Windows). An empty stream means cancellation; errors use a nonzero
 exit status. Use `selio pick --single [DIRECTORY]` for a caller requiring
-one file. Ordinary Files retains its existing behaviour.
+one file. Ordinary Files shares these tabs and the source navigation, but
+Enter opens the active file instead of returning selected paths.
 
 Select by click, Ctrl+click/Ctrl+Space, or extend and shrink a range with
 Shift+Up/Down or Shift+click. Space toggles the active file when the list
@@ -296,9 +297,13 @@ Ctrl+D changes location, never deletes a file. Confirmed files
 are revalidated; no file is automatically opened or copied.
 
 Switch **Files | Recent | Downloads** with Tab, Shift+Tab or by clicking
-a tab. A shared query and marked files persist as sources change. Files
+a tab in either mode. A shared query persists as sources change; in pick
+mode marked files persist too. Files
 remembers its last root. Downloads searches the native download directory
-recursively: Linux reads XDG_DOWNLOAD_DIR from user-dirs.dirs (only an
+recursively, newest entries first when Search is empty (modification time
+where available, creation time otherwise; unknown dates last). A
+nonempty query uses the configured file matching and ranking. Linux reads
+XDG_DOWNLOAD_DIR from user-dirs.dirs (only an
 existing conventional Downloads directory may be used if unconfigured);
 Windows uses FOLDERID_Downloads. If disabled/unavailable, it reports an
 error instead of silently scanning the home directory. Recent reads the
@@ -313,3 +318,16 @@ location switches to Files. Esc in Locations returns to the prior tab.
 System light/dark palette and the optional XDG FileChooser backend are
 future stages. Existing system file choosers and global shortcuts are
 unchanged.
+
+
+### Global file chooser (Debian i3 pilot)
+
+The default remains the system file chooser. After the one-time registration
+described in BUILD.md, select **Set / Global file chooser / Selio** or run
+`selio set global_file_chooser selio`. Choose **System default** or run
+`selio set global_file_chooser system` to restore the previous configuration.
+This applies to XDG FileChooser portal clients only. Simple open-file requests
+use Pick, while save, directory selection and unsupported filters/options
+use GTK. Direct toolkit dialogs are unaffected. The current pilot does not
+attach Selio to the caller's parent window or reproduce custom dialog titles.
+Windows and other Linux desktops keep their existing chooser.

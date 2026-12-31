@@ -32,10 +32,10 @@ for variant in readonly password-edit; do
     [ "$variant" = readonly ] || set -- --features password-edit
     cargo build --locked --release --no-default-features --target-dir target/package --target x86_64-unknown-linux-gnu "$@"
     install -m 755 target/package/x86_64-unknown-linux-gnu/release/selio "$stage/selio"
-    cp install.sh uninstall.sh i3-hotkeys.py "$stage/"
+    cp install.sh uninstall.sh i3-hotkeys.py file-portal.py selio.portal "$stage/"
     printf 'version=%s\ncommit=%s\nplatform=linux-x86_64\nvariant=%s\n' "$version" "$commit" "$variant" > "$stage/RELEASE.txt"
     name="selio-linux-x86_64-$variant.tar.gz"
-    tar -czf "$stage/$name" -C "$stage" selio install.sh uninstall.sh i3-hotkeys.py RELEASE.txt
+    tar -czf "$stage/$name" -C "$stage" selio install.sh uninstall.sh i3-hotkeys.py file-portal.py selio.portal RELEASE.txt
     mv -f "$stage/$name" "$out/$name"
     printf '%s\n' "$out/$name"
 done

@@ -35,6 +35,17 @@ fn run() -> io::Result<()> {
             return backend.decrypt_and_copy(entry);
         }
     }
+    if let [set, key, mode] = args.as_slice() {
+        if set == "set" && key == "global_file_chooser" {
+            return selio::config::save_global_file_chooser(mode).inspect_err(|e| eprintln!("{e}"));
+        }
+    }
+    if let [set, key] = args.as_slice() {
+        if set == "set" && key == "global_file_chooser" {
+            println!("{}", selio::config::global_file_chooser()?);
+            return Ok(());
+        }
+    }
     let foreground = args.first().is_some_and(|arg| arg == "--foreground");
     if foreground { args.remove(0); }
     let graphical = match args.as_slice() {
