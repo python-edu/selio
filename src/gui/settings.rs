@@ -8,7 +8,7 @@ impl Picker {
         self.entries = match page {
             Root => vec!["Editor".into(), "Hidden files".into(), "Hidden directories".into(), "Excluded directories".into(), "Use exclusions".into(), "Password manager".into(), "Global file chooser".into(), "Update".into(), "Restore all defaults".into()],
             RestoreDefaults => vec!["Cancel".into(), "Confirm restore all defaults".into()],
-            GlobalFileChooser => if cfg!(target_os = "linux") { vec!["System default".into(), "Selio".into()] } else { vec!["System default".into()] },
+            GlobalFileChooser => if cfg!(target_os = "linux") { vec!["System default".into(), "Selio".into()] } else if cfg!(windows) { vec!["System default".into(), "Selio (clipboard)".into()] } else { vec!["System default".into()] },
             PasswordManager => vec!["auto".into(), "pass".into(), "gopass".into()],
             HiddenFiles | HiddenDirectories | UseExclusions => vec!["No".into(), "Yes".into()],
             Exclusions => vec!["Show current exclusions".into(), "Add directory name".into(), "Remove directory name".into(), "Clear list".into(), "Restore defaults".into()],
@@ -67,8 +67,9 @@ impl Picker {
             return;
         }
         if page == GlobalFileChooser {
-            match selio::config::save_global_file_chooser(if entry == "Selio" { "selio" } else { "system" }) {
-                Ok(()) => { self.settings_page(Root); self.error = "Global file chooser saved".into(); },
+            let mode = match entry.as_str() { "Selio" => "selio", "Selio (clipboard)" => "clipboard", _ => "system" };
+            match selio::config::save_global_file_chooser(mode) {
+                Ok(()) => { self.settings_page(Root); self.error = if mode == "clipboard" { "Alt+O: Pick files; Ctrl+V: paste in target app".into() } else { "Global file chooser saved".into() }; },
                 Err(e) => self.error = e.to_string().lines().next().unwrap_or("Portal setup failed").chars().take(160).collect(),
             }
             return;

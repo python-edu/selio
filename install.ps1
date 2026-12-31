@@ -43,4 +43,4 @@ foreach ($item in @(@{Folder='Programs'; Name='Selio.lnk'; Args=''}, @{Folder='S
     $shortcut.Save()
 }
 Start-Process -FilePath $launcher -ArgumentList '--hotkey' -WorkingDirectory $HOME
-Write-Host 'Selio installed. Alt+P opens passwords; Alt+F opens files; Alt+A opens applications; Alt+D opens running apps. Check for any shortcut registration error.'
+Write-Host 'Selio installed. Alt+P opens passwords; Alt+F opens files; Alt+A opens applications; Alt+D opens running apps. Optional Alt+O copies files when Set / Global file chooser / Selio (clipboard) is enabled. Check for any shortcut registration error.'

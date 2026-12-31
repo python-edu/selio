@@ -389,7 +389,7 @@ fn parse_global_file_chooser(text: &str) -> io::Result<String> {
     let doc = parse(text)?;
     match doc.get("global_file_chooser") {
         None => Ok("system".into()),
-        Some(v) => v.as_str().filter(|s| matches!(*s, "system" | "selio"))
+        Some(v) => v.as_str().filter(|s| matches!(*s, "system" | "selio" | "clipboard"))
             .map(str::to_owned).ok_or_else(|| io::Error::other("Invalid global_file_chooser")),
     }
 }
@@ -397,10 +397,28 @@ fn parse_global_file_chooser(text: &str) -> io::Result<String> {
 pub fn global_file_chooser() -> io::Result<String> { parse_global_file_chooser(&read()?) }
 
 pub fn global_file_chooser_label() -> io::Result<String> {
-    Ok(if global_file_chooser()? == "selio" { "Selio" } else { "System default" }.into())
+    Ok(match global_file_chooser()?.as_str() {
+        "selio" if cfg!(target_os = "linux") => "Selio",
+        "clipboard" if cfg!(windows) => "Selio (clipboard)",
+        _ => "System default",
+    }.into())
+}
+
+// The listener reads only the stored preference; no config migration or
+// writes are performed by its timer.
+#[cfg(windows)]
+pub fn clipboard_picker_enabled() -> bool {
+    path().and_then(std::fs::read_to_string).and_then(|text| parse_global_file_chooser(&text))
+        .is_ok_and(|mode| mode == "clipboard")
+}
+
+fn file_chooser_supported(mode: &str) -> bool {
+    mode == "system" || (cfg!(target_os = "linux") && mode == "selio")
+        || (cfg!(windows) && mode == "clipboard")
 }
 
 fn apply_file_chooser(mode: &str) -> io::Result<()> {
+    if !file_chooser_supported(mode) { return Err(io::Error::other("File chooser mode unavailable on this platform")); }
     #[cfg(target_os = "linux")]
     {
         let helper = crate::files::home()?.join(".local/bin/selio-file-portal.py");
@@ -415,13 +433,11 @@ fn apply_file_chooser(mode: &str) -> io::Result<()> {
         Ok(())
     }
     #[cfg(not(target_os = "linux"))]
-    {
-        if mode == "system" { Ok(()) } else { Err(io::Error::other("Global file chooser unavailable on this platform")) }
-    }
+    { Ok(()) }
 }
 
 pub fn save_global_file_chooser(mode: &str) -> io::Result<()> {
-    if !matches!(mode, "system" | "selio") { return Err(io::Error::other("Use system or selio")); }
+    if !file_chooser_supported(mode) { return Err(io::Error::other("File chooser mode unavailable on this platform")); }
     let previous = global_file_chooser()?;
     apply_file_chooser(mode)?;
     let result = modify_config(|text| {
@@ -437,7 +453,11 @@ pub fn save_global_file_chooser(mode: &str) -> io::Result<()> {
 fn global_file_chooser_defaults_and_validation() {
     assert_eq!(parse_global_file_chooser("").unwrap(), "system");
     assert_eq!(parse_global_file_chooser("global_file_chooser = \"selio\"").unwrap(), "selio");
+    assert_eq!(parse_global_file_chooser("global_file_chooser = \"clipboard\"").unwrap(), "clipboard");
     assert!(parse_global_file_chooser("global_file_chooser = true").is_err());
+    assert!(file_chooser_supported("system"));
+    assert_eq!(file_chooser_supported("selio"), cfg!(target_os = "linux"));
+    assert_eq!(file_chooser_supported("clipboard"), cfg!(windows));
 }
 
 pub fn restore_all_defaults() -> io::Result<()> {

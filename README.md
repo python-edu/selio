@@ -32,7 +32,7 @@ On Debian 13 with i3/X11, add this line to the active i3 configuration (typicall
 bindsym Mod1+p exec --no-startup-id ~/.local/bin/selio
 ```
 
-Check for an existing binding, then run `i3 -C -c ~/.config/i3/config && i3-msg reload`. This opens the Selio main menu, as verified on Legion. Append `pass` to open the password picker directly. The installer manages only Mod+A and Mod+D in an active i3 session; password/file bindings and window rules remain yours. Selio draws its own subtle 1-pixel dark gray border on Linux. To remove the duplicate window-manager border in i3, replace any previous Selio border rule with `for_window [class="^selio$"] border none`, placed after generic border rules, and validate/reload the config. Windows uses its normal OS border. On Windows the installed launcher registers Alt+P for Passwords, Alt+F for Files, Alt+A for Applications and Alt+D for Running apps automatically. Global Alt shortcuts can conflict with application or OS shortcuts; a registration conflict does not disable other shortcuts. Files opens in the listener working directory (the user's home directory for the installed listener). On Linux configure shortcuts through the desktop environment or window manager; for i3, if Alt+F is unused:
+Check for an existing binding, then run `i3 -C -c ~/.config/i3/config && i3-msg reload`. This opens the Selio main menu, as verified on Legion. Append `pass` to open the password picker directly. The installer manages only Mod+A and Mod+D in an active i3 session; password/file bindings and window rules remain yours. Selio draws its own subtle 1-pixel dark gray border on Linux. To remove the duplicate window-manager border in i3, replace any previous Selio border rule with `for_window [class="^selio$"] border none`, placed after generic border rules, and validate/reload the config. Windows uses its normal OS border. On Windows the installed launcher registers Alt+P for Passwords, Alt+F for Files, Alt+A for Applications and Alt+D for Running apps automatically. The optional Alt+O clipboard picker is enabled in Set / Global file chooser. Global Alt shortcuts can conflict with application or OS shortcuts; a registration conflict does not disable other shortcuts. Files opens in the listener working directory (the user's home directory for the installed listener). On Linux configure shortcuts through the desktop environment or window manager; for i3, if Alt+F is unused:
 
 ```text
 bindsym Mod1+f exec --no-startup-id ~/.local/bin/selio files
@@ -78,7 +78,7 @@ save = "Ctrl+S"
 
 Omit any default assignment. Use Ctrl or Alt with a single ASCII letter,
 Enter, Up, Down, Left, Right or Delete. Ctrl+A/C/X/V/Q and the OS launcher
-keys Alt+F/P (and on Windows Alt+A/D) are reserved (Ctrl+C is permitted only for Files copy_path,
+keys Alt+F/P (and on Windows Alt+A/D/O) are reserved (Ctrl+C is permitted only for Files copy_path,
 after text-selection copying). The same key may be used in different
 contexts; duplicates within one context, unknown settings or invalid keys
 cause the entire shortcut map to use defaults with a warning in F1.
@@ -351,3 +351,31 @@ Network uses the same newest-first empty-query and Modified date rules
 as Downloads; queries use configured search ranking. Discovery and
 recursive scanning run off the UI thread; opening or validating a file
 on an unavailable server is still subject to OS network timeouts.
+
+
+### Windows clipboard picker
+
+Windows has no XDG-style system chooser override in Selio. The existing
+system dialogs remain in place. To enable the optional shortcut, choose
+**Set / Global file chooser / Selio (clipboard)** on Windows. The running
+installed listener registers Alt+O within about one second; it unregisters
+the shortcut when the setting is returned to System default. Alt+O is not
+registered by default. Configuration: `global_file_chooser = "clipboard"`
+(on Linux use `"selio"` for its different portal integration).
+
+From the target application, press Alt+O, use Files / Recent / Downloads /
+Network and the normal Pick selection keys, then confirm with Enter or
+Copy. The selection replaces the clipboard with Windows file-list data
+(CF_HDROP, copy effect) and quoted absolute paths as Unicode text.
+Use Ctrl+V in an application that accepts pasted files. Otherwise open
+the target application's ordinary Open dialog, focus its File name field,
+paste the paths and confirm there. Applications may restrict formats,
+multi-selection, path lengths, or clipboard pasting; Selio never sends
+keys or uploads, moves, or opens the files on your behalf. Esc before
+confirmation leaves the previous clipboard untouched. Clipboard behavior
+and history/sync are controlled by Windows.
+
+If the shortcut conflicts or the listener is not running, use
+`selio.exe pick-clipboard` directly from the installed executable location.
+This explicit invocation is available even with the system chooser
+selected. The original `selio pick` stdout protocol is unchanged.

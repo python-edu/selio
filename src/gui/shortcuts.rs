@@ -62,7 +62,7 @@ impl Chord {
         } else {
             // OS launch shortcuts are separate (and may intercept these keys).
             matches!(self.trigger, Trigger::Letter(b'f' | b'p'))
-                || (cfg!(windows) && matches!(self.trigger, Trigger::Letter(b'a' | b'd')))
+                || (cfg!(windows) && matches!(self.trigger, Trigger::Letter(b'a' | b'd' | b'o')))
         }
     }
 }
@@ -173,7 +173,7 @@ mod tests {
     }
     #[test]
     fn application_hotkeys_reserved_only_on_windows() {
-        for chord in ["Alt+A", "Alt+D"] {
+        for chord in ["Alt+A", "Alt+D", "Alt+O"] {
             let text = format!("[shortcuts.files]\nlocations = '{chord}'");
             assert_eq!(config(&text).is_err(), cfg!(windows));
         }

@@ -275,3 +275,9 @@ Downloads date accepted on Debian (88/106) and Windows (87/104, commit
 the dated list and file search. The user requested automatic detection of
 already-mounted SMB shares, not network browsing. Native Linux/Windows
 and macOS paths require verification after this patch.
+
+
+Network accepted on Debian (90/108) and Windows (88/105), commit 036dd46.
+Windows global chooser replacement is not provided by a documented
+XDG-style API; implement an optional clipboard bridge with Alt+O and
+explicit paste (native verification pending). Linux portal is unchanged.

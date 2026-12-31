@@ -255,3 +255,13 @@ joins the discovery worker. The share list uses native PathBuf identity,
 with labels solely for display, and the existing location page. A separate
 remembered share root and nested scope keep Network independent of Files.
 The existing Downloads date-sorted scan and snapshot renderer are reused.
+
+
+The Windows picker clipboard bridge is a separate explicit delivery
+mode of the same selection state. It validates paths and publishes
+CF_HDROP with copy effect plus CF_UNICODETEXT to the system clipboard
+using Selio's own HWND, without cross-process UI hooks or input injection.
+The installed launcher's optional Alt+O registration follows the stored
+clipboard mode using a low-frequency thread timer and remains independent
+of the four existing shortcuts. Linux portal and caller stdout protocols
+are unchanged.

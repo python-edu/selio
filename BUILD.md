@@ -361,3 +361,21 @@ multiple selection in Pick, a returned native file path, no shares and a
 disconnected share: tab switching/closing must remain responsive during
 discovery and scanning. Explicit file opening or confirmation can still
 wait on the OS. Native macOS build/run remains to be verified.
+
+
+### Windows clipboard picker smoke test
+
+Install through the existing Windows installer and verify the four
+existing hotkeys. In the default setting Alt+O must not launch Selio.
+Enable Set / Global file chooser / Selio (clipboard), close Selio and
+wait one second. Alt+O should launch Copy files. Select one harmless
+file and then several (including spaces, Unicode and a mapped drive)
+and press Enter or Copy. Paste into an application accepting file-list
+clipboard data; verify the ordinary Open dialog File name field also
+accepts the quoted paths for its supported selection options. Test Esc
+twice after marking files and verify the previous clipboard was not
+changed. Confirm that file contents are never moved/deleted by Selio.
+Switch to System default and check Alt+O is released, then enable again.
+Check an occupied shortcut reports a conflict without affecting the
+other four. Verify the opt-in survives a fresh login and installer
+upgrade. The native paste behavior depends on the target application.

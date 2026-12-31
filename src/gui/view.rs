@@ -94,8 +94,9 @@ impl Picker {
         match self.page {
             Page::Files if self.pick.is_some() => {
                 lines.push(row("Tab / Shift+Tab", "Files / Recent / Downloads / Network"));
-                lines.push(row("Enter", "Confirm file selection / enter directory"));
+                lines.push(row("Enter", if self.pick.as_ref().is_some_and(|p| p.clipboard) { "Copy files / enter directory" } else { "Confirm file selection / enter directory" }));
                 lines.push(row("Ctrl+Enter", "Confirm selection from any row"));
+                if self.pick.as_ref().is_some_and(|p| p.clipboard) { lines.push(row("Ctrl+V in target app", "Paste copied files or file paths")); }
                 lines.push(row("Shift+Up / Down", "Extend / shrink range"));
                 lines.push(row("Space (list) / Ctrl+Space", "Toggle file"));
                 lines.push(row("Ctrl+click", "Toggle file"));
@@ -133,6 +134,10 @@ impl Picker {
             }
             Page::Settings(AddExclusion) => lines.push(row("Enter", "Add exclusion")),
             Page::Settings(CurrentExclusions) => {}
+            Page::Settings(GlobalFileChooser) if cfg!(windows) => {
+                lines.push(row("Selio (clipboard)", "Enable Alt+O; system dialog unchanged"));
+                lines.push(row("Ctrl+V in target app", "Paste copied files or file paths"));
+            }
             _ => lines.push(row("Enter", "Select / confirm")),
         }
         if self.dated_columns() { lines.push(row("Modified", "Local time; * = creation time; — = unknown")); }
@@ -428,7 +433,8 @@ impl Picker {
                 for line in footer_top.saturating_add(px(3))..h.saturating_sub(px(3)) {
                     buf[line*w+left..line*w+right].fill(0x465747);
                 }
-                let label = if pick_count > 0 { format!("Open ({pick_count})") } else { "Open".into() };
+                let action = if self.pick.as_ref().is_some_and(|p| p.clipboard) { "Copy" } else { "Open" };
+                let label = if pick_count > 0 { format!("{action} ({pick_count})") } else { action.into() };
                 let x = left + (right-left).saturating_sub(text_width(font,&label))/2;
                 text(&mut buf,w,h,font,x,baseline,&label,0xe2e4e6);
             }

@@ -2,11 +2,12 @@
 
 // A single listener serves all registered modes. IDs must be unique.
 #[cfg(any(windows, test))]
-const HOTKEYS: [(i32, u32, &str, &str); 4] = [
+const HOTKEYS: [(i32, u32, &str, &str); 5] = [
     (1, 0x50, "Alt+P", "pass"),
     (2, 0x46, "Alt+F", "files"),
     (3, 0x41, "Alt+A", "apps"),
     (4, 0x44, "Alt+D", "windows"),
+    (5, 0x4f, "Alt+O", "pick-clipboard"),
 ];
 
 #[cfg(windows)]
@@ -19,6 +20,8 @@ fn main() {
         fn RegisterHotKey(hwnd: *mut c_void, id: i32, modifiers: u32, key: u32) -> i32;
         fn UnregisterHotKey(hwnd: *mut c_void, id: i32) -> i32;
         fn GetMessageW(msg: *mut Message, hwnd: *mut c_void, min: u32, max: u32) -> i32;
+        fn SetTimer(hwnd: *mut c_void, id: usize, milliseconds: u32, callback: Option<unsafe extern "system" fn(*mut c_void, u32, usize, u32)>) -> usize;
+        fn KillTimer(hwnd: *mut c_void, id: usize) -> i32;
         fn MessageBoxW(hwnd: *mut c_void, text: *const u16, title: *const u16, flags: u32) -> i32;
     }
     let null = std::ptr::null_mut();
@@ -41,7 +44,7 @@ fn main() {
     // MOD_ALT | MOD_NOREPEAT. A conflict must not disable the other shortcut.
     let mut registered = Vec::new();
     let mut conflicts = Vec::new();
-    for (id, key, label, _) in HOTKEYS {
+    for (id, key, label, _) in HOTKEYS[..4].iter().copied() {
         if unsafe { RegisterHotKey(null, id, 0x4001, key) } == 0 {
             conflicts.push(label);
         } else {
@@ -51,19 +54,47 @@ fn main() {
     for label in conflicts {
         notify(&format!("Cannot register {label}. The shortcut may already be in use."));
     }
-    if registered.is_empty() { return; }
+    // Alt+O is opt-in. Track the setting throughout the installed listener
+    // session; switching back to System default releases the shortcut.
+    let (pick_id, pick_key, pick_label, _) = HOTKEYS[4];
+    let mut wanted = false;
+    let sync_pick = |wanted: &mut bool, registered: &mut Vec<i32>| {
+        let enabled = selio::config::clipboard_picker_enabled();
+        if enabled == *wanted { return; }
+        *wanted = enabled;
+        if enabled {
+            if unsafe { RegisterHotKey(null, pick_id, 0x4001, pick_key) } == 0 {
+                notify(&format!("Cannot register {pick_label}. The shortcut may already be in use. Toggle the clipboard picker off and on to retry."));
+            } else { registered.push(pick_id); }
+        } else if registered.contains(&pick_id) {
+            unsafe { UnregisterHotKey(null, pick_id); }
+            registered.retain(|&id| id != pick_id);
+        }
+    };
+    sync_pick(&mut wanted, &mut registered);
+    let timer = unsafe { SetTimer(null, 0, 1000, None) };
+    if timer == 0 {
+        notify("Cannot watch clipboard picker setting. Restart the Selio listener after changing it.");
+        if registered.is_empty() { return; }
+    }
     let mut msg: Message = unsafe { std::mem::zeroed() };
     let mut picker: Option<std::process::Child> = None;
     while unsafe { GetMessageW(&mut msg, null, 0, 0) } > 0 {
+        if msg.message == 0x0113 && msg.wparam == timer { // WM_TIMER
+            sync_pick(&mut wanted, &mut registered);
+            continue;
+        }
         if msg.message != 0x0312 { continue; } // WM_HOTKEY
         let Some((id, _, _, mode)) = HOTKEYS.iter().find(|(id, _, _, _)| *id as usize == msg.wparam) else { continue; };
         if !registered.contains(id) { continue; }
+        if *id == pick_id && !selio::config::clipboard_picker_enabled() { continue; }
         if picker.as_mut().is_some_and(|child| matches!(child.try_wait(), Ok(None))) { continue; }
         match launch(Some(mode)) {
             Ok(child) => picker = Some(child),
             Err(_) => notify(&format!("Cannot start Selio {mode}.")),
         }
     }
+    if timer != 0 { unsafe { KillTimer(null, timer); } }
     for id in registered { unsafe { UnregisterHotKey(null, id); } }
 }
 
@@ -79,6 +110,7 @@ mod tests {
         assert_eq!(HOTKEYS[1], (2, 0x46, "Alt+F", "files"));
         assert_eq!(HOTKEYS[2], (3, 0x41, "Alt+A", "apps"));
         assert_eq!(HOTKEYS[3], (4, 0x44, "Alt+D", "windows"));
+        assert_eq!(HOTKEYS[4], (5, 0x4f, "Alt+O", "pick-clipboard"));
         for (i, left) in HOTKEYS.iter().enumerate() {
             for right in &HOTKEYS[i+1..] {
                 assert_ne!(left.0, right.0);

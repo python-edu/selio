@@ -14,6 +14,8 @@ mod view;
 mod background;
 mod updater;
 mod pick;
+#[cfg(windows)]
+mod pick_clipboard;
 mod file_tabs;
 mod download_date;
 #[cfg(feature = "password-edit")]
@@ -543,7 +545,19 @@ impl Picker {
         }
         let Some(pick) = &mut self.pick else { return; };
         match pick.confirm(row.as_ref()) {
-            Ok(true) => el.exit(),
+            Ok(true) => {
+                #[cfg(windows)]
+                if pick.clipboard {
+                    let result = self.window.as_ref().ok_or_else(|| io::Error::other("No clipboard owner window"))
+                        .and_then(|window| pick_clipboard::copy(window, pick.accepted.as_deref().unwrap_or_default()));
+                    if let Err(e) = result {
+                        pick.accepted = None;
+                        self.error = format!("Clipboard copy failed: {e}");
+                        return;
+                    }
+                }
+                el.exit();
+            }
             Ok(false) => self.error = "Select a file first".into(),
             Err(e) => self.error = e.to_string(),
         }
@@ -653,7 +667,7 @@ impl ApplicationHandler for Picker {
         if self.window.is_some() {return;}
         let result = (|| -> Result<_,String> {
             let attributes = Window::default_attributes()
-                .with_title(if self.pick.is_some() { "Selio — Select files" } else { "Selio" })
+                .with_title(if self.pick.as_ref().is_some_and(|p| p.clipboard) { "Selio — Copy files" } else if self.pick.is_some() { "Selio — Select files" } else { "Selio" })
                 .with_min_inner_size(winit::dpi::LogicalSize::new(624.0 * self.gui_scale, 360.0 * self.gui_scale))
                 .with_inner_size(winit::dpi::LogicalSize::new(864.0 * self.gui_scale, 480.0 * self.gui_scale));
             #[cfg(target_os = "linux")]
@@ -1115,6 +1129,13 @@ pub fn open_pick(root: PathBuf, multiple: bool) -> io::Result<()> {
     let paths = open_impl(false, Some(root), None, None, Some(pick::State::new(multiple)))?;
     if let Some(paths) = paths { pick::write_paths(io::stdout().lock(), &paths)?; }
     Ok(())
+}
+
+#[cfg(windows)]
+pub fn open_pick_clipboard() -> io::Result<()> {
+    let mut pick = pick::State::new(true);
+    pick.clipboard = true;
+    open_impl(false, Some(selio::files::home()?), None, None, Some(pick)).map(|_| ())
 }
 
 fn open_impl(passwords:bool, files:Option<PathBuf>, update_result: Option<(&str, &str)>, apps: Option<Page>, pick: Option<pick::State>)->io::Result<Option<Vec<PathBuf>>> {

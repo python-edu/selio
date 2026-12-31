@@ -50,7 +50,7 @@ fn run() -> io::Result<()> {
     if foreground { args.remove(0); }
     let graphical = match args.as_slice() {
         [] => true,
-        [mode] => matches!(mode.as_str(), "pass" | "files" | "apps" | "windows"),
+        [mode] => matches!(mode.as_str(), "pass" | "files" | "apps" | "windows") || cfg!(windows) && mode == "pick-clipboard",
         [mode, _] => mode == "files",
         _ => false,
     };
@@ -83,6 +83,8 @@ fn run() -> io::Result<()> {
         [mode] if mode == "pass" => gui::open(true, None)?,
         [mode] if mode == "apps" => gui::open_applications()?,
         [mode] if mode == "windows" => gui::open_windows()?,
+        #[cfg(windows)]
+        [mode] if mode == "pick-clipboard" => gui::open_pick_clipboard()?,
         [mode] if mode == "files" => gui::open(false, Some(env::current_dir()?))?,
         [mode, root] if mode == "files" => gui::open(false, Some(std::fs::canonicalize(root)?))?,
         [mode, action] if mode == "pass" && action == "list" => {

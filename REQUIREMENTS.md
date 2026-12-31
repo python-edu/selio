@@ -201,3 +201,9 @@ keeping the visible result list bounded.
   and Modified in Files and Pick, using the Downloads ordering and
   search rules. Select shares via the location header/shortcut; remember
   the chosen share independently and do not block UI on discovery.
+
+
+- Windows offers an explicit opt-in clipboard picker via Alt+O, with a
+  file-list and quoted Unicode paths, and no global dialog replacement.
+  System default releases the shortcut; cancel leaves clipboard unchanged.
+  Do not inject keystrokes or modify other processes.

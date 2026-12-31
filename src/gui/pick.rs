@@ -15,6 +15,7 @@ fn same_path(a: &Path, b: &Path) -> bool {
 
 pub(super) struct State {
     pub(super) multiple: bool,
+    pub(super) clipboard: bool,
     pub(super) list_focused: bool,
     paths: Vec<PathBuf>,
     anchor: Option<PathBuf>,
@@ -24,7 +25,7 @@ pub(super) struct State {
 
 impl State {
     pub(super) fn new(multiple: bool) -> Self {
-        Self { multiple, list_focused: true, paths: vec![], anchor: None, base: None, accepted: None }
+        Self { multiple, clipboard: false, list_focused: true, paths: vec![], anchor: None, base: None, accepted: None }
     }
 
     pub(super) fn contains(&self, path: &Path) -> bool { self.paths.iter().any(|p| same_path(p, path)) }
@@ -225,6 +226,7 @@ mod tests {
         std::fs::remove_file(file).unwrap();
         assert!(s.confirm(None).is_err());
         assert!(State::new(true).accepted.is_none());
+        assert!(!State::new(true).clipboard);
     }
     #[cfg(unix)]
     #[test]
