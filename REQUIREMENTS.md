@@ -31,7 +31,7 @@ Volume, Wi-Fi, Bluetooth and clipboard history are deferred.
 - Desktop invocation from terminal, application menu, global shortcut or another program.
 - Windows listener: Alt+P opens Passwords, Alt+F opens Files, Alt+A opens Applications, Alt+D opens Running apps; a conflict must not disable other registered shortcuts. Active i3 installations configure Mod+A/D only, back up and validate config changes, and preserve unrelated bindings. Other desktops remain user-managed.
 - Same graphical interface regardless of invocation; no duplicate visible windows.
-- Searchable main menu and mode-specific search. Preserve main menu order: Passwords, Files, Applications, Running apps, optional Manage passwords, Set (muted red), including when filtered. Global search must not automatically enumerate sensitive sources or scan entire disks.
+- Searchable main menu and mode-specific search. Preserve main menu order: Passwords, Files, Applications, Running apps, Set (muted red), including when filtered. Global search must not automatically enumerate sensitive sources or scan entire disks.
 - Direct mode invocation; keyboard-first desktop operation, mouse support and touch-friendly Android operation. A directly invoked graphical mode closes with Escape from its root picker (same guarded exit as Ctrl+Q). Temporary views, help, confirmations and pending copies take precedence and Escape cancels them without exiting. Invocation without a mode exposes the main menu and keeps Escape back/cancel navigation.
 - Scope mode-specific shortcuts to the active picker/field; Ctrl+D selects a location in Files and requests confirmed deletion in editable Passwords. Keep ordinary text keys, quit, help, Escape and confirmations fixed. Support optional TOML overrides, exact modifier matching, within-context conflict validation and safe default fallback with a visible warning. F1 uses the effective bindings in the active page or modal, and help must never activate the view behind it.
 - Close after successful actions where appropriate; Escape cancels. No mandatory desktop background process except where platform capabilities require it.
@@ -82,14 +82,14 @@ Manual editor configuration supports single-line clipboard paste and Tab complet
 ## Passwords
 
 - Preserve existing Pass entries at all depths for search and copy. Manage independent encrypted entries at `group/subject/field`, e.g. `shops/example/password.gpg`. Only `notes` may contain multiple lines.
-- Optional password management is separate from search and copy. Browse group / subject / field; each field is an independent encrypted file. Create only explicitly selected fields, never empty placeholders.
+- Optional password management is separate from search and copy but directly accessible from Passwords using tabs, Ctrl+E for an existing independent field, and Ctrl+N for the creation workflow. Restore the original query and selection when returning. Do not expose mutation actions in the read-only variant. Browse group / subject / field; each field is an independent encrypted file. Create only explicitly selected fields, never empty placeholders.
 - Default field order in TOML: `password`, `user`, `email`, `url`, `token`, `notes`. Existing fields precede missing fields; preserve configured order within each section, then append unconfigured existing fields alphabetically. Show names only; missing fields are dimmed but selectable. Filtering preserves this order.
 - At each hierarchy level, Enter selects the highlighted existing name or accepts a new name when there is no match. Navigation alone never creates directories or encrypted files. Escape cancels without writing.
 - Password editing uses an initially empty input for new entries, with a persistent visibility toggle (eye icon) on the right. Show Ctrl+G on the right of the Password label. Typing and pasting are supported; Enter saves, Escape cancels. Existing values require explicit overwrite confirmation. Use the same editor with the decrypted value for existing fields. Mask password by default, omit placeholders and retain visibility while typing. Other fields use plain text without a generator. Enter inserts a line break in notes and Ctrl+S saves them. Reject empty values. Keep all values out of process arguments, logs and plaintext temporary files.
 - The password generator is implemented in Selio using cryptographically secure system randomness; Pass/Gopass remain responsible for encryption and storage. Ctrl+G opens the generator only from the password editor. Use two rows of controls with graphical checkboxes and a discreet keyboard shortcut hint below; no extra buttons. The controls are length (default 20) and three selectable character groups (alphanumeric, brackets, special); Include and Exclude inputs share the second row. Enter generates into the editor without saving; Escape cancels; Tab navigates controls.
 - Default to ASCII, with only alphanumeric characters enabled by default. The alphanumeric group contains ASCII lowercase, uppercase and digits, with at least one of each when selected. Selected groups must be represented; reject impossible combinations. Character sets, defaults and length are configurable in TOML. Include accepts explicit Unicode characters; Exclude removes characters from the allowed pool. Do not derive character sets from the system locale or normalize entered secrets. Length counts Unicode scalar values, from 1 to 1024. Exclude takes precedence over Include. Reject impossible selections in the GUI.
 - Search groups and individual entries; copy individual values without exposing other fields.
-- Support Pass and Gopass through independent adapters. Do not require migration or re-encryption for initial testing.
+- Support Pass and Gopass through independent adapters and allow other compatible managers through capability-based adapters. Gopass is the current user choice, not a required backend. Do not require migration or re-encryption for initial testing.
 - Two family users have individual GPG keys and passphrases; shared entries encrypted for both recipients. Both desktop users may add, edit and delete. The password-edit build can delete one exact selected Passwords entry via Ctrl+D or its footer action, after a separate confirmation showing the full identifier. Never delete recursively or decrypt for deletion; refresh the list with the existing query, and keep ordinary Delete for text editing. The read-only build has no delete action. Android uses server-enforced read-only Git credentials and has no mutation actions.
 - Use existing private Git server; handle conflicts without silent overwrites. Never commit plaintext.
 - Delegate cryptography to established implementations. No secrets in arguments, logs, search history, configuration or persistent clipboard history. Selio owns clipboard handling; document OS clipboard limitations.
@@ -146,8 +146,11 @@ Selio profiles cover files, directories, applications, commands and windows; dis
 ### Smart activation (after the compatibility migration)
 
 Files and ordinary Passwords search (GUI and CLI) use the Rust Common search
-API, defaulting to Smart. A single optional `[search]` table selects modes and
-shared settings; per-context presets remain automatic unless explicitly overridden.
+API. Files defaults to Smart, while Passwords requires contiguous
+space-separated terms even when the shared mode is fuzzy. A single optional
+`[search]` table selects other shared settings; per-context presets remain
+automatic unless explicitly overridden. Password browse Escape clears a
+nonempty search before exit/back; mouse selection never copies a password.
 Control lists and password management name creation retain their literal behavior.
 File query changes must not narrow by previous Smart matches (Smart is not
 monotonic). Preserve full-corpus matching, native paths and cancellation while
@@ -207,3 +210,45 @@ keeping the visible result list bounded.
   file-list and quoted Unicode paths, and no global dialog replacement.
   System default releases the shortcut; cancel leaves clipboard unchanged.
   Do not inject keystrokes or modify other processes.
+
+
+### Password repository synchronization (status implemented; transfers planned)
+
+- Transfer is explicit only: no automatic fetch, pull or push, including provider-triggered automatic pushes/sync (provider mutation safeguards remain to be implemented). A periodic read-only SSH status check is permitted every 24 hours by default (configurable or disabled) while the password UI is open; no network service when Selio is closed. Persist only the latest scoped remote check snapshot; label cached results.
+- Sync shows transfer status and explicit transfer actions; Repository shows a separate scrollable Overview/Details audit with local changes, commits ahead/behind, divergence, check outcome and time. Check server now uses git ls-remote and does not fetch objects or update tracking refs. Counts are available only when both commit objects exist locally; otherwise report that they differ without inventing counts. Never report stale tracking state as current remote state.
+- Pull uses a non-interactive read credential; update only by fast-forward, stop on conflicts or uncommitted changes. Push is explicit, confirmed and requires a fresh authentication using a protected write credential; never force-push. Read-only builds expose status/check/pull, never push or content editing.
+- Use a separate password Settings tab for auto-detection and manual provider/store selection, existing remote/upstream, Git identity and check interval. Inherited encryption, local branch and SSH authentication are read-only for now. Reuse the active store and its upstream, not an independent sync folder. Future explicit push must verify a protected write credential and identity. No secrets in configuration or logs. Preserve existing commit authorship; verify author and committer identity when creating local commits. Pull or push of existing commits must not manufacture a new empty commit merely to record the synchronization.
+- Use native Git commit history to identify who changed entries, when, and which encrypted files changed. No separate connection or transfer audit history is required. Each explicit local mutation must create or preserve the corresponding ordinary local Git commit; do not duplicate provider-created commits or include secrets in descriptions. Commit identity is not authentication.
+
+
+### Password repository authentication
+
+- Scheduled status checks must never request interactive SSH credentials.
+- Explicit checks may request SSH password or key passphrase only when SSH
+  needs authentication. The input must be masked, cancellable and not saved.
+- Untrusted hosts and unavailable servers must not be treated as missing
+  passwords. Host key verification must remain enabled.
+- Status checks must not pull, push, fetch or modify password entries.
+
+
+- Global portal Pick opens at home; an application-specific remembered
+  upload directory must not change its initial searchable Files scope.
+  Explicit command-line directory and user-selected locations remain valid.
+- Display one local commit date, using the system time zone, not an
+  author timestamp or a raw UTC offset. Preserve the underlying history.
+- On full installation or deferred first use of a configured Git-backed
+  Gopass store, native automatic sync and push default to disabled. Verify
+  both native settings, initialize once, and preserve explicit later
+  choices. Read-only installers and applications must not change them.
+
+
+### Password repository daily download (development)
+The daily download is triggered once per local calendar day by the first
+graphical Selio launch, not a resident service or periodic timer. The helper
+only reads the selected password repository's configured SSH branch, and
+applies a clean fast-forward locally. Manual Check now fetches without
+applying changes; Sync / Enter explicitly pulls. Push is not implemented in
+this stage. The previous status-check interval is superseded. Both builds
+can receive updates; local editing remains a full-build feature.
+The implementation uses Rust's standard file locking API (Rust 1.89 or newer).
+Validate on disposable password stores before enabling on production stores.

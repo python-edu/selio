@@ -1,6 +1,30 @@
 # Changelog
 
-## Unreleased
+## 0.3.2
+
+- Add a compact file picker with multi-selection, recent files, downloads
+  sorted newest first and network shares; show modification dates.
+- Add opt-in Linux XDG FileChooser portal integration and Windows Alt+O
+  file clipboard picker; do not replace the Windows system dialog.
+- Improve application names, Windows Terminal discovery, running-window
+  workspace columns and ID/name search.
+- Unify navigation, contextual shortcuts, footer typography and password
+  management tabs; retain a read-only build.
+- Add Git-backed password repository audit, manager settings, persistent
+  last-check state and once-daily nonblocking fast-forward pull.
+- Add explicit, SSH-authenticated manual Push for the full build, preserving
+  normal Git history and refusing divergence or a changed confirmation target.
+- Recreate missing/invalid check state; prevent concurrent Selio writes
+  during transfers and refresh local comparison counts after edits.
+- Improve local password-list latency and remove redundant status labels.
+- Require contiguous search terms in Passwords (GUI and CLI), clear the
+  filter before leaving with Escape, and select rows without copying on click.
+- Show net counts of changed, new and deleted password entries and other
+  repository files before manual Push; require explicit Yes / No confirmation
+  and revalidate the central commit before sending.
+- Linux XDG integration requires a portal-aware client; native Wayland
+  window enumeration and other platforms remain limitations.
+
 
 - Register Alt+F for Files on Windows alongside Alt+P, keeping each shortcut independent of the other's registration outcome. Document the optional Linux binding.
 - Verify SHA-256 on Windows through a temporary PowerShell script using the streaming .NET cryptography API, independent of Get-FileHash module discovery. Expose external command diagnostics in tests only.

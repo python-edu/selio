@@ -148,3 +148,29 @@ HTTP and its SHA-256 list do not authenticate the publisher. Use only a trusted 
 ### Update result verification (after 0.3.0)
 
 The installed updater must already contain the result/restart code for an end-to-end test. Install the tested development updater on both platforms before publishing a newer numbered release. On final confirmation verify that installation shows a busy state and cannot be cancelled, and that the newly launched picker reports the expected version in green. On Windows verify Alt+P and test an intentionally blocked installation with another installed picker open; the old executable must report failure or the helper must show its fallback message. If the restart does not succeed, reopen Selio manually and check the installed version. Published v0.3.0 remains immutable. The old v0.3.0 updater does not automatically reopen the application.
+
+
+## 7. 0.3.2 release acceptance
+
+Confirm the version has not already been published. On Linux and Windows,
+run `just test` before promoting. Use a disposable Git-backed Pass/Gopass
+store, never real passwords, to verify:
+
+- First launch with the daily pull enabled and no password-check.toml
+  immediately lists local entries and recreates the check state after a
+  successful SSH connection. A second launch on the same day does not
+  repeat the transfer. With authentication unavailable, automatic work
+  must not show a prompt; manual Check now may prompt.
+- Create/edit a test entry, confirm local counts update without contacting
+  the server, and check that native Gopass automatic sync/push remain off.
+- In the full build use Sync / Ctrl+P, then Escape: no upload. Repeat and
+  confirm with Enter: verify one exact existing commit reaches the remote
+  and counts are zero. Test both agent authentication and a prompted SSH
+  credential where possible. With divergent or dirty local history the
+  upload must be refused; never force push. The readonly build must not
+  expose upload.
+- Check files, recent/download/network tabs, multi-selection and both
+  platform-specific file chooser delivery paths; test Applications,
+  Running apps and the configured global shortcuts.
+- Run `sh tests/publish-selio.sh` on Linux. Only after both builders pass,
+  upload packages from the same main commit and publish using sections 1–4.

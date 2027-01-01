@@ -39,6 +39,11 @@ Terminal=false
 Categories=Utility;
 DESKTOP
 printf '%s\n' 'Selio installed in ~/.local/bin and registered in the desktop application menu.'
+# Full build initializes native Gopass defaults once, on this device only.
+# Read-only builds do nothing; an unavailable store must not block installation.
+if ! "$bin/selio" --initialize-password-defaults; then
+    printf '%s\n' 'Selio: Gopass defaults could not be verified; see Passwords / Settings / Manager.'
+fi
 
 # Only configure a running i3 session. Never change other desktops.
 if [ -f ./i3-hotkeys.py ]; then
@@ -58,4 +63,10 @@ if [ -f ./file-portal.py ] && [ -f ./selio.portal ]; then
     portal_assets="${XDG_DATA_HOME:-$HOME/.local/share}/selio"
     mkdir -p "$portal_assets"
     install -m 644 ./selio.portal "$portal_assets/selio.portal"
+    # Reload an already enabled backend, not a system/default chooser.
+    if [ -f "${XDG_CONFIG_HOME:-$HOME/.config}/selio/file-portal-state.json" ]; then
+        if ! systemctl --user restart xdg-desktop-portal.service; then
+            printf '%s\n' 'Selio: portal update requires a session restart.'
+        fi
+    fi
 fi

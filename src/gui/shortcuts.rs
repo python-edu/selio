@@ -71,14 +71,16 @@ impl Chord {
 pub(super) enum Context { Files, Passwords, PasswordEditor, Notes }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Action { Locations, Parent, OpenSystem, CopyPath, DeletePassword, Generate, SaveNotes }
+pub(super) enum Action { Locations, Parent, OpenSystem, CopyPath, DeletePassword, EditPassword, NewPassword, Generate, SaveNotes }
 
-const SPECS: [(Action, Context, &str, &str, &str); 7] = [
+const SPECS: [(Action, Context, &str, &str, &str); 9] = [
     (Action::Locations, Context::Files, "files", "locations", "Ctrl+D"),
     (Action::Parent, Context::Files, "files", "parent", "Alt+Up"),
     (Action::OpenSystem, Context::Files, "files", "open_system", "Alt+Enter"),
     (Action::CopyPath, Context::Files, "files", "copy_path", "Ctrl+C"),
     (Action::DeletePassword, Context::Passwords, "passwords", "delete", "Ctrl+D"),
+    (Action::EditPassword, Context::Passwords, "passwords", "edit", "Ctrl+E"),
+    (Action::NewPassword, Context::Passwords, "passwords", "new", "Ctrl+N"),
     (Action::Generate, Context::PasswordEditor, "password_editor", "generate", "Ctrl+G"),
     (Action::SaveNotes, Context::Notes, "notes", "save", "Ctrl+S"),
 ];
@@ -157,6 +159,20 @@ mod tests {
     fn config(text: &str) -> io::Result<Bindings> {
         let doc = text.parse::<toml_edit::DocumentMut>().unwrap();
         Bindings::from_item(doc.get("shortcuts"))
+    }
+    #[test]
+    fn management_shortcuts_are_feature_gated_and_contextual() {
+        let b = Bindings::default();
+        for (letter, action) in [("e", Action::EditPassword), ("n", Action::NewPassword)] {
+            let key = Key::Character(letter.into());
+            assert_eq!(b.picker_action(Page::Files, &key, ModifiersState::CONTROL), None);
+            assert_eq!(b.picker_action(Page::Passwords, &key, ModifiersState::CONTROL),
+                if cfg!(feature = "password-edit") { Some(action) } else { None });
+        }
+        let override_ = config("[shortcuts.passwords]\nedit = 'Ctrl+R'\nnew = 'Ctrl+B'").unwrap();
+        assert_eq!(override_.label(Action::EditPassword), "Ctrl+R");
+        assert_eq!(override_.label(Action::NewPassword), "Ctrl+B");
+        assert!(config("[shortcuts.passwords]\nedit = 'Ctrl+N'").is_err());
     }
     #[test]
     fn same_key_is_scoped_and_exact() {

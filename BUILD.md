@@ -71,11 +71,11 @@ On Windows verify differently-cased directory exclusion names, Ctrl+V and ordina
 
 ## Optional password management
 
-Build with `cargo build --release --features password-edit` to enable the separate Manage passwords menu. The default build retains search and copy only. Management reads and saves one selected field under `group/subject/field`. The root TOML array `password_fields` supplies the suggested names and order. Other path depths remain available in ordinary search.
+Build with `cargo build --release --features password-edit` to enable Manage passwords editing. The default build retains search and copy only. Management reads and saves one selected field under `group/subject/field`. The root TOML array `password_fields` supplies the suggested names and order. Other path depths remain available in ordinary search.
 
 Run `cargo test` and `cargo test --features password-edit`. For manual checks use isolated disposable Pass and Gopass stores with test keys. Verify the selected backend and store first, especially when using auto. In each disposable store verify ordinary Delete edits the query, Ctrl+D and footer click show the full selected identifier, Esc cancels, Enter confirms once, the query survives and neighboring entries remain. Test a legacy identifier and one file with a same-name subdirectory if supported. Check that the read-only build offers no deletion action and that a failed or stale deletion does not leave a usable stale result list. Do not expect historical Git versions to be erased.
 
-1. Check that the default build still searches and copies, without Manage passwords.
+1. Check that the default build still searches and copies. Manage passwords must be visible but greyed out in the Passwords header; clicking the tab, Tab, Ctrl+E, Ctrl+N and Ctrl+D must not open mutation actions. In the full build, search for a test entry, select it, switch via Tab or click, return, and check the same query and selected identifier. Ctrl+E must open that exact field and return to the same selection on cancel/save. Ctrl+N must open Groups; add a disposable entry using the existing workflow, return to Passwords and find the new entry. Legacy identifiers must refuse direct editing. Esc from manage hierarchy goes back one level, then returns to Passwords; direct Passwords Esc closes.
 2. Cancel a new path and reject an empty save. Check that neither creates files.
 3. Save a dummy password with Unicode, leading and trailing spaces and punctuation. Toggle the eye while typing and pasting. Reopen and verify the exact value independently with the provider.
 4. Cancel the overwrite prompt, then cancel editing. Verify the original. Repeat and confirm a change. Try a failed decryption and a concurrent change before saving.
@@ -379,3 +379,122 @@ Switch to System default and check Alt+O is released, then enable again.
 Check an occupied shortcut reports a conflict without affecting the
 other four. Verify the opt-in survives a fresh login and installer
 upgrade. The native paste behavior depends on the target application.
+
+For repository status, test both variants against a disposable SSH bare
+repository with fake encrypted files, a configured upstream and a trusted
+host key. Verify equal commits, local pending edits, different server tip,
+missing SSH identity and offline server; a failure must never appear as
+synchronized. Verify the status check leaves HEAD, worktree and tracking
+refs unchanged. Confirm Tab and Shift+Tab traverse enabled password tabs,
+and Esc from a settings editor returns to the password Settings tab. Verify color and
+context of footers in all screens including Files, Recent, Downloads,
+Network, picker, settings, applications and help.
+
+Verify all five password tabs, disabled Pull/Push and the Repository audit
+Overview/Details on both OSes and both build variants.
+Test the interval toggle, persistence, manual checks with automatic checks
+disabled, and automatic discovery. Test provider/store changes and Git
+configuration writes only against disposable stores.
+Check keyboard and mouse controls and long paths at minimum size and high DPI.
+Use a disposable repository to check clean/dirty status, missing upstream,
+offline SSH and differing commits; local information must remain available
+when the server cannot be reached. Do not copy secret values or remote URLs
+into a test report.
+
+Verify Repository Left/Right immediate view switching, Enter check now, and mouse controls.
+Verify separate attempt/success times after failed checks, local/inherited Git
+identity, sanitized SSH diagnostics and installed-provider choices.
+
+Test daily scheduling across two launches, manual check bypass, stale/cached labeling,
+settings groups and native Gopass settings using a disposable configuration.
+
+### Settings sub-tabs and contextual quit hints
+
+In Passwords / Settings, use Left/Right or click Selio, Git and Manager.
+Tab still switches the main password tabs; Esc leaves Settings, while Esc
+from a setting editor returns to the selected sub-tab. Verify Pass and Gopass
+settings differ. In both builds, check the footer and Ctrl+Q in help, Set
+and its subpages, Locations, password sub-tabs, and Files/Passwords/Apps
+opened from the main menu. Direct root pickers and the main menu must omit
+Ctrl+Q while Esc closes; a marked file picker must show Ctrl+Q until the
+selection is cleared. In the full build also check password editing,
+generator, overwrite and delete confirmation. No quit hint during critical
+writes/install. In updater check/download Ctrl+Q must quit after cancellation
+and cleanup, whereas Esc returns. Check narrow windows and the clickable
+password delete hint.
+
+### Repository snapshot and provider-local operations
+
+Run Check now on a disposable SSH-backed store. Close and reopen Selio
+within the configured interval: the same endpoint must appear marked as
+last check, with no new SSH check. A failed check must not show a cached
+endpoint as verified. Verify an older snapshot without an IP prompts for
+Check now. Repository Details must omit Pull / Push. Compare local HEAD
+metadata against git show --no-patch --format=fuller HEAD. With disposable
+Gopass storage, test both auto flags enabled/disabled and verify blocked
+writes when a flag cannot be read; after disabling both, edits may commit
+locally but must not advance the remote ref. Test both supported OSes and
+Pass as a regression check. Do not test with production password entries.
+
+Press Enter in both Repository views while idle, during store discovery,
+during an automatic audit and during a manual check. Confirm the request
+bypasses the daily cache, queues at most once behind automatic work and does
+not start extra jobs on repeat. Click Check now and verify identical
+behavior. Verify progress and completion (or failure) beside the button,
+including when commits are unchanged and multiple checks occur in one
+minute. Inspect timestamps with seconds in Overview. Test with automatic
+checks disabled to confirm explicit checks remain available.
+
+
+### Explicit SSH authentication
+
+Use a disposable SSH repository and a trusted host. With agent/key access,
+Check now should complete without a prompt. Then use an encrypted test key
+without an unlocked agent, or password authentication on the test server.
+Confirm the scheduled check returns an authentication-needed status without
+opening the dialog. Press Enter in Repository and verify a masked prompt,
+successful submission, Esc cancellation, wrong password, parent closure,
+and timeout; confirm no credential is saved or exposed in audit output.
+Repeat with a disconnected server and an untrusted host key; neither
+should request a password just because the server is unreachable or
+untrusted. Test on Debian X11, Wayland and Windows with the installed
+OpenSSH/Git combination. The manual check must not modify either Git ref
+or password files. No push/pull yet.
+
+
+Verify the last local commit name and date against Git using the system
+local time. Only Last commit by and Last commit date should appear, including
+when original author/date differ. Verify the date uses the committer's
+timestamp converted to the current system time zone, without an offset.
+In Settings / Manager, change both Gopass flags on a disposable config,
+then confirm the read-back and persistence with `gopass --nosync config
+core.autosync` and `gopass --nosync config core.autopush`. The UI must
+identify Gopass as owner and not change either flag without confirmation.
+
+### Global picker start and default native Gopass preferences
+
+After closing file chooser dialogs, install the new binary and verify an
+already enabled portal reloads. Select a file under a mounted share in a
+browser upload, then reopen the chooser. Files must start in home; Network
+still opens the share on explicit selection. Test explicit CLI scope and
+Tab navigation as before. No system chooser setting is changed.
+
+Use an isolated existing Git-backed Gopass store and config: enable both
+native automatic flags, install the full build, verify both are false
+and that no remote transfer took place. Confirm the marker is saved only
+after success. Change one flag explicitly, reinstall, and confirm the
+choice persists and Selio refuses unsafe writes. Restore both disabled.
+Test missing provider, failed configuration write, read-only variant,
+and the deferred first Passwords opening. Test on Debian and Windows.
+
+
+### Password repository daily download (development)
+The daily download is triggered once per local calendar day by the first
+graphical Selio launch, not a resident service or periodic timer. The helper
+only reads the selected password repository's configured SSH branch, and
+applies a clean fast-forward locally. Manual Check now fetches without
+applying changes; Sync / Enter explicitly pulls. Push is not implemented in
+this stage. The previous status-check interval is superseded. Both builds
+can receive updates; local editing remains a full-build feature.
+The implementation uses Rust's standard file locking API (Rust 1.89 or newer).
+Validate on disposable password stores before enabling on production stores.

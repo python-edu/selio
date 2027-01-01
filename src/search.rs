@@ -10,6 +10,14 @@ pub fn settings(text: &str, profile: Profile) -> io::Result<Settings> {
     Settings::from_toml(text, defaults).map_err(|_| io::Error::other("Invalid [search] configuration"))
 }
 
+/// Password identifiers use contiguous, whitespace-separated terms, never
+/// fuzzy or typo matches. Keep the shared limits, case and ranking settings.
+pub fn password_settings(text: &str) -> io::Result<Settings> {
+    let mut settings = settings(text, Profile::Selector)?;
+    settings.mode = Mode::Terms;
+    Ok(settings)
+}
+
 /// An empty query always browses the complete list, including in Typo mode.
 pub fn compile(text: &str, mut settings: Settings) -> Result<Query, String> {
     if text.trim().is_empty() { settings.mode = Mode::Substring; return Query::new("", settings); }
@@ -20,6 +28,20 @@ pub fn compile(text: &str, mut settings: Settings) -> Result<Query, String> {
 mod tests {
     use super::*;
     use std::sync::atomic::AtomicBool;
+
+    #[test]
+    fn passwords_require_contiguous_terms_even_with_global_fuzzy_mode() {
+        let config = password_settings("[search]\nmode = 'fuzzy'").unwrap();
+        assert_eq!(config.mode, Mode::Terms);
+        let q = compile("test", config).unwrap();
+        assert!(q.rank("testy/drugi/user").is_some());
+        assert!(q.rank("beti_portale/softwareX/user").is_none());
+        assert!(q.match_ranges("beti_portale/softwareX/user").is_none());
+        let q = compile("test trz", config).unwrap();
+        assert!(q.rank("testy/trzeci/user").is_some());
+        assert!(q.rank("testy/drugi/user").is_none());
+        assert!(compile("", config).unwrap().rank("any/entry").is_some());
+    }
 
     #[test]
     fn smart_default_and_explicit_modes() {

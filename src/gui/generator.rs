@@ -131,18 +131,10 @@ impl Generator {
                 self.inputs[index].draw(buf,w,h,font,area,false,focused && self.focus == i);
             }
         }
-        let hints = [("Tab:", " navigate"), ("Space:", " toggle"), ("Enter:", " generate"), ("Esc:", " cancel")];
-        let total: usize = hints.iter().map(|(key, action)| text_width_at(font,key,12.0) + text_width_at(font,action,12.0)).sum();
-        let available = w.saturating_sub(px(40.));
-        let gap = px(32.).min(available.saturating_sub(total)/3);
-        let mut x = w.saturating_sub(total + 3*gap)/2;
-        for (key, action) in hints {
-            text_row_at(buf,w,h,font,x,px(140.),key,0x9acb8b,&[],0,12.0);
-            x += text_width_at(font,key,12.0);
-            text_row_at(buf,w,h,font,x,px(140.),action,0xaaaaaa,&[],0,12.0);
-            x += text_width_at(font,action,12.0) + gap;
-        }
-        if !error.is_empty() { text(buf,w,h,font,px(20.),px(165.),error,0xefc36b); }
+        let hints = [("Tab", " navigate"), ("Space", " toggle"), ("Enter", " generate"), ("Esc", " cancel")]
+            .map(|(key,action)| (key.to_owned(),action.to_owned()));
+        super::render::footer_hints(buf,w,h,font,&super::render::with_quit_hint(hints.to_vec(),w,font));
+        if !error.is_empty() { text(buf,w,h,font,px(20.),h.saturating_sub(px(45.)),error,0xefc36b); }
     }
 }
 

@@ -2,7 +2,7 @@
 
 Rust launcher and picker for Linux and Windows. Android is planned.
 
-Version 0.3.1. See BUILD.md for per-user installation, optional password editing and installation.
+Version 0.3.2. See BUILD.md for per-user installation, optional password editing and installation.
 
 Initial focus: existing Pass/Gopass password stores and file search. No macOS support planned for the first release.
 
@@ -10,7 +10,7 @@ The desktop launcher supports Linux and Windows. Android is planned.
 
 See REQUIREMENTS.md, ARCHITECTURE.md, BUILD.md and PROJECT_STATUS.md.
 
-The main menu preserves the order Passwords, Files, Applications, Running apps, Manage passwords (when enabled), Set, even when filtered. Set uses a muted red label. Run `selio` without arguments to access all modes. Direct graphical invocation (`selio files [DIRECTORY]`, `selio pass`, `selio apps` or `selio windows`, including their configured global shortcuts) stays in that mode: Esc quits from its root picker, but first cancels temporary views (the location list, help, a confirmation or a pending copy). Ctrl+Q quits from any view. Submitted password writes/deletions cannot be interrupted. When started from the main menu, Esc retains its usual back/cancel behavior.
+The main menu preserves the order Passwords, Files, Applications, Running apps, Set, even when filtered. Set uses a muted red label. Run `selio` without arguments to access all modes. Direct graphical invocation (`selio files [DIRECTORY]`, `selio pass`, `selio apps` or `selio windows`, including their configured global shortcuts) stays in that mode: Esc quits from its root picker, but first cancels temporary views (the location list, help, a confirmation or a pending copy). Ctrl+Q quits from any view where it is safe to do so. The footer shows Ctrl+Q only when Esc does not already quit, including marked file selections, nested screens and help. During a password write/deletion, a configuration write or update installation, quitting is temporarily disabled. During an update check/download, Ctrl+Q cancels the worker and quits after cleanup. When started from the main menu, Esc retains its usual back/cancel behavior.
 
 ### Developer workflow
 
@@ -68,6 +68,8 @@ copy_path = "Ctrl+C"
 
 [shortcuts.passwords]
 delete = "Ctrl+D"
+edit = "Ctrl+E"
+new = "Ctrl+N"
 
 [shortcuts.password_editor]
 generate = "Ctrl+G"
@@ -167,10 +169,12 @@ per-user listener, along with Alt+P and Alt+F.
 
 ### Search modes
 
-Files, Passwords (including `selio pass search QUERY`), Applications and Windows use Rust Common Smart
-search by default. It handles literal, multiple-term, fuzzy and typo-tolerant
-queries, with matching highlights and context-specific ranking. File discovery,
-password providers and security boundaries are unchanged.
+Files, Applications and Windows use Rust Common Smart search by default.
+Passwords (including `selio pass search QUERY`) always uses Terms: every
+space-separated search term must match a contiguous part of the identifier.
+For example, `test trz` matches `testy/trzeci/user`, not unrelated identifiers
+containing scattered letters. The global search mode does not override this
+password policy; other shared search settings still apply.
 
 To choose a different mode, add or edit this section at the end of `config.toml`
 (keep other Selio root settings above it):
@@ -187,7 +191,7 @@ The optional `case` values are `adaptive`, `insensitive`, `sensitive`, `smart`.
 The shared settings also support `quality`, `sort`, `threads`, `strategy`,
 `ignore_diacritics`, `typo_max_edits`, `path_depth_weight` and `profile`; see
 Rust Common CONFIGURATION.md for their values. Omitting `[search]` or its mode
-uses Smart. By default Files uses the Files profile (1000 visible results),
+uses Smart outside Passwords. By default Files uses the Files profile (1000 visible results),
 Passwords uses Selector (10,000 visible results); the footer reports the full
 match count. The CLI writes all matching identifiers. Empty queries browse all
 candidates in every mode. Re-enter Files or Passwords to reload settings.
@@ -219,7 +223,9 @@ In the `password-edit` build, select an existing entry in Passwords and press Ct
 
 ### Manage passwords
 
-Build with `cargo build --release --features password-edit`. Without this feature only search and copy are available for passwords. For Gopass editing, use a version supporting `show --noparsing --unsafe --nofuzzysearch`.
+Build with `cargo build --release --features password-edit`. Without this feature only search and copy are available for passwords; Manage passwords remains visible but disabled in the Passwords header.
+
+In Passwords a single click selects an entry; Enter copies it and closes the picker. Esc clears a nonempty search first, then closes the direct picker (or returns to the main menu). Ctrl+Q quits directly. Use Tab, Shift+Tab or click the header to switch between Passwords and Manage passwords. Returning restores the previous search and selected identifier. Ctrl+E directly edits the selected independent group/subject/field entry; Esc cancels and returns to the list. Ctrl+N opens management at Groups to add a new entry through the existing name/field workflow. Existing identifiers at other depths remain search/copy only (or individually deletable in the full build). Manage passwords is accessed from Passwords, not from a duplicate main menu row. The compact 12.5 logical-pixel footer is used throughout Selio, including the generator, update dialog and file picker; ordinary 16 logical-pixel list/input text stays unchanged. Password shortcuts are grouped including delete. Field editors show Enter: save (Ctrl+S for notes), Esc: cancel and the separate overwrite confirmation. For Gopass editing, use a version supporting `show --noparsing --unsafe --nofuzzysearch`.
 
 Choose a group, subject and field. Type a new name when there is no match.
 Only saving creates an entry. Suggested fields can be changed at the TOML root.
@@ -329,7 +335,9 @@ described in BUILD.md, select **Set / Global file chooser / Selio** or run
 `selio set global_file_chooser selio`. Choose **System default** or run
 `selio set global_file_chooser system` to restore the previous configuration.
 This applies to XDG FileChooser portal clients only. Simple open-file requests
-use Pick, while save, directory selection and unsupported filters/options
+use Pick, starting in the user's home directory rather than the calling
+application's remembered upload folder. Explicit CLI Pick/Files directories
+are unchanged. Save, directory selection and unsupported filters/options
 use GTK. Direct toolkit dialogs are unaffected. The current pilot does not
 attach Selio to the caller's parent window or reproduce custom dialog titles.
 Windows and other Linux desktops keep their existing chooser.
@@ -379,3 +387,87 @@ If the shortcut conflicts or the listener is not running, use
 `selio.exe pick-clipboard` directly from the installed executable location.
 This explicit invocation is available even with the system chooser
 selected. The original `selio pick` stdout protocol is unchanged.
+
+
+### Password repository status and configuration
+
+Passwords has five tabs: Passwords, Manage passwords (disabled in the
+read-only build), Sync, Repository and Settings. Use Tab / Shift+Tab or
+click the headers. Sync shows download/upload counts and Enter downloads
+changes explicitly. In the full build, Ctrl+P prepares an upload and shows
+the net counts of changed, new and deleted encrypted entries plus any other
+changed repository files, compared with the last verified central commit.
+Renames count as a deletion and an addition; repeated edits count once.
+Enter (Yes) confirms; Escape (No) cancels. A fresh server fetch must still
+match the confirmed comparison before an upload can start. If the server
+has changed, review the new status and confirm again. SSH uses the existing
+agent/key or prompts when necessary. Only already committed changes on the
+configured branch are sent. The read-only build cannot upload.
+
+Repository Overview shows the selected password manager, local store, entry
+count, commits to download/upload and the last successful comparison date.
+Failed checks preserve that date and show a warning; unknown counts are not
+zero. Uncommitted local changes are shown only when present. Details separates
+local password repository identity, branch and access from the remote URL
+(with credentials removed), branch and last remote commit author/date. Commit
+time is displayed in system-local time. Check now fetches the configured
+branch without applying it to password files.
+
+Settings has Selio and Manager sub-tabs. Selio selects the password manager
+and enables/disables automatic pull. The old password_auto_check setting is
+retained as the enable flag; the previous configurable interval is ignored.
+Manager options follow the selected provider. Full installation initializes
+native Gopass autosync/autopush to false once and verifies the settings.
+Gopass operations use --nosync; local commits remain enabled. The read-only
+build does not edit native Gopass settings. Existing Git remote and branch
+configuration are read, not edited by Selio.
+
+At the first GUI startup each local calendar day, a short-lived detached
+helper attempts to download updates from the main password store, even when
+Passwords is not opened. No service or periodic timer is installed. It can
+finish after the picker closes. A process lock serializes Selio transfer jobs;
+the attempted day is persisted before network access in password-check.toml
+(next to config.toml). This file is disposable; a missing or invalid record
+causes one fresh automatic attempt on the next launch, even on the same day.
+Automatic pull must be enabled. An authentication or connection failure
+does not prompt automatically; use Check now or Pull. No password files or
+Git history depend on this TOML.
+The same TOML stores a single last successful comparison (local and remote
+commit IDs, ahead/behind counts, timestamp and verified server endpoint).
+A later failed or interrupted attempt records its error without erasing
+that comparison. On reopening, values are recomputed against the last
+known remote commit and shown as plain numbers, with the last successful
+check date; if that object is missing, a warning identifies historical counts. A successful comparison replaces
+the snapshot. Older failed snapshots without a remote commit need one
+successful Check now or Pull (automatic or manual). No password, credential or history is
+stored.
+The local password list loads immediately, without waiting for the startup
+job. After a transfer finishes, an open password list refreshes in the
+background, retaining the search and selected entry if still present.
+Editing and the other password tabs wait for the startup transfer to finish
+to avoid changing the store during a download. Later launches on the same
+day skip the helper entirely when no transfer is in progress; changing the
+store during that day leaves manual Check now and Pull available.
+If the connection fails, no automatic retry or prompt is made that day;
+manual Check now and Pull remain available. Automatic pull can be disabled.
+Both variants may download changes; only the full variant allows local edits.
+
+Fetch is limited to the configured SSH remote and branch, into a private
+local ref refs/selio/password-check (normal remote-tracking refs are not
+changed). Only a clean worktree and a fast-forward relationship allow applying
+the downloaded commit. No automatic merge commit, rebase, stash, reset,
+force push or automatic upload. Divergence or local uncommitted changes
+blocks the download and preserves local history. Manual upload fetches the
+current upstream first, refuses dirty/diverged repositories and changed
+confirmation targets, and pushes one exact commit to one matching SSH
+destination without force, tags or automatic staging. The same lock prevents
+Selio editing/deletion and network transfers from racing across windows.
+Local edits refresh comparison counts without contacting the server or
+changing the last server-check date. External Git/provider processes are
+not governed by Selio's lock. Native SSH trusted host checks remain
+strict; automated authentication is silent; explicit checks or downloads may
+use the existing masked SSH askpass prompt. Do not rely on this as a network
+sandbox for external Git filters, tools or other processes.
+
+All list footers use the same compact renderer: yellow shortcut, grey
+action, grey status and separators. Hints describe the active view.

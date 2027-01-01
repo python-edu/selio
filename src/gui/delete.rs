@@ -5,10 +5,7 @@ use std::{io, thread::{self, JoinHandle}};
 use unicode_segmentation::UnicodeSegmentation;
 use winit::event::KeyEvent;
 
-const DELETE: &str = "Enter: delete";
-const CANCEL: &str = "Esc: cancel";
-
-type ResultList = (bool, io::Result<Vec<String>>);
+type ResultList = (Option<&'static str>, io::Result<Vec<String>>);
 
 pub(super) enum Deletion {
     Confirm { id: String, manager: Manager },
@@ -55,18 +52,11 @@ fn layout<'a>(id: &'a str, w: usize, h: usize, font: &ScaledFont) -> (Vec<&'a st
     (rows, fits)
 }
 
-fn action_positions(font: &ScaledFont) -> (usize, usize) {
-    let x = px(font,20.0);
-    (x, x + render::text_width(font,DELETE) + px(font,36.0))
-}
-
-pub(super) fn hint_x(w: usize, font: &ScaledFont, hint: &str) -> usize {
-    w.saturating_sub(px(font,24.0) + render::text_width(font,hint))
-}
-
-pub(super) fn hint_hit(w: usize, h: usize, font: &ScaledFont, mouse: (f64,f64), hint: &str) -> bool {
-    (hint_x(w,font,hint) as f64..w.saturating_sub(px(font,20.0)) as f64).contains(&mouse.0)
-        && (h.saturating_sub(px(font,34.0)) as f64..h as f64).contains(&mouse.1)
+fn footer_actions(fits: bool) -> Vec<(bool, (String, String))> {
+    let mut actions = Vec::new();
+    if fits { actions.push((true, ("Enter".to_owned(), " delete".to_owned()))); }
+    actions.push((false, ("Esc".to_owned(), " cancel".to_owned())));
+    actions
 }
 
 impl Deletion {
@@ -84,36 +74,36 @@ impl Deletion {
             if baseline >= h.saturating_sub(px(font,60.0)) { break; }
             render::text(buf,w,h,font,px(font,20.0),baseline,row,0xc5ad78);
         }
-        let top = h.saturating_sub(px(font,34.0));
-        if top < h { buf[top*w..(top+1)*w].fill(0x414449); }
         if running {
-            render::text(buf,w,h,font,px(font,20.0),y,"Please wait...",0xaaaaaa);
+            render::footer_rule(buf,w,h,font);
+            render::small_text(buf,w,h,font,px(font,20.0),y,"Please wait...",0xaaaaaa);
         } else {
-            let (delete,cancel) = action_positions(font);
-            if fits { render::text(buf,w,h,font,delete,y,DELETE,0x9acb8b); }
-            else { render::text(buf,w,h,font,delete,top.saturating_sub(px(font,12.0)),"Resize to see the full entry",0xefc36b); }
-            render::text(buf,w,h,font,cancel,y,CANCEL,0xaaaaaa);
+            if !fits {
+                render::text(buf,w,h,font,px(font,20.0),h.saturating_sub(px(font,46.0)),"Resize to see the full entry",0xefc36b);
+            }
+            let mut items: Vec<_> = footer_actions(fits).into_iter().map(|(_, label)| label).collect();
+            items.push(("Ctrl+Q".into(), " quit".into()));
+            render::footer_hints(buf,w,h,font,&items);
         }
     }
 
     fn click(&self, w: usize,h: usize,font: &ScaledFont, mouse: (f64,f64)) -> Action {
         let Self::Confirm { id, .. } = self else { return Action::None; };
         if !(h.saturating_sub(px(font,34.0)) as f64..h as f64).contains(&mouse.1) { return Action::None; }
-        let (delete,cancel) = action_positions(font);
-        let hit = |x: usize, label: &str| (x as f64..(x+render::text_width(font,label)) as f64).contains(&mouse.0);
-        if hit(cancel,CANCEL) { Action::Cancel }
-        else if hit(delete,DELETE) && layout(id,w,h,font).1 { Action::Delete }
-        else { Action::None }
+        let (actions, items): (Vec<_>, Vec<_>) = footer_actions(layout(id,w,h,font).1).into_iter().unzip();
+        let right = w.saturating_sub(px(font,20.0));
+        for (area, delete) in render::footer_positions(font,&items).into_iter().zip(actions) {
+            if (area.start as f64..area.end.min(right) as f64).contains(&mouse.0) {
+                return if delete { Action::Delete } else { Action::Cancel };
+            }
+        }
+        Action::None
     }
 }
 
 impl Picker {
-    pub(super) fn delete_hint_label(&self) -> String {
-        format!("{}: delete", self.shortcuts.label(super::Action::DeletePassword))
-    }
-
     pub(super) fn can_delete(&self) -> bool {
-        self.page == Page::Passwords && !self.help && self.manager.is_some() && self.password_list.is_none()
+        self.page == Page::Passwords && !self.help && self.manager.is_some() && self.password_list.is_none() && self.daily_pull.is_none()
             && self.copy_result.is_none() && self.deletion.is_none() && self.cached.get(self.selected).is_some()
     }
 
@@ -136,9 +126,14 @@ impl Picker {
                 if !layout(id,size.width as usize,size.height as usize,&font).1 { return; }
                 let Some(Deletion::Confirm { id, manager }) = self.deletion.take() else { return; };
                 let path = id.clone();
-                let job = thread::spawn(move || match manager.delete_entry(&path) {
-                    Ok(entries) => (true, Ok(entries)),
-                    Err(_) => (false, manager.entries()),
+                let job = thread::spawn(move || {
+                    let result=super::sync::store_write_lock().and_then(|_lock|manager.delete_entry(&path));
+                    match result {
+                        Ok(entries) => (None, Ok(entries)),
+                        Err(e) if e.to_string()==super::sync::STORE_BUSY => (Some(super::sync::STORE_BUSY), manager.entries()),
+                        Err(e) if e.to_string()==selio::pass::MANUAL_SYNC_REQUIRED => (Some(selio::pass::MANUAL_SYNC_REQUIRED), manager.entries()),
+                        Err(_) => (Some("Delete failed or could not be verified. Check the store"), manager.entries()),
+                    }
                 });
                 self.deletion = Some(Deletion::Running { id, job });
                 self.error.clear();
@@ -162,13 +157,14 @@ impl Picker {
         if !matches!(&self.deletion, Some(Deletion::Running { job, .. }) if job.is_finished()) { return; }
         let Some(Deletion::Running { job, .. }) = self.deletion.take() else { return; };
         match job.join() {
-            Ok((success, Ok(entries))) => {
+            Ok((error, Ok(entries))) => {
                 self.entries = entries;
+                self.sync.local_store_changed(self.entries.len());
                 self.refresh();
                 self.adjust();
-                if !success {
-                    crate::diagnostic::record("Password deletion could not be verified", None);
-                    self.error = "Delete failed or could not be verified. Check the store".into();
+                if let Some(message)=error {
+                    if message!=selio::pass::MANUAL_SYNC_REQUIRED && message!=super::sync::STORE_BUSY {crate::diagnostic::record("Password deletion could not be verified", None);}
+                    self.error = message.into();
                 }
             }
             _ => {
@@ -200,6 +196,11 @@ mod tests {
         assert_eq!(key_action(&enter,ModifiersState::CONTROL,false),Action::None);
         assert_eq!(key_action(&esc,ModifiersState::empty(),false),Action::Cancel);
         assert_eq!(key_action(&Key::Named(NamedKey::Delete),ModifiersState::empty(),false),Action::None);
+    }
+    #[test]
+    fn footer_never_offers_delete_for_clipped_identifier() {
+        assert!(!footer_actions(false).iter().any(|(delete,_)| *delete));
+        assert_eq!(footer_actions(true).iter().map(|(delete,_)| *delete).collect::<Vec<_>>(), vec![true, false]);
     }
     #[test]
     fn full_path_wrap_preserves_graphemes() {

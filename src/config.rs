@@ -39,7 +39,7 @@ fn exclusion_template(text: &str) -> io::Result<String> {
         result.push_str("\n# Update distribution base URL (manual check only).\n# update_source = \"http://software.lan/selio\"\n");
     }
     if !doc.contains_key("search") && !result.lines().any(|l| l.trim() == "# [search]") {
-        result.push_str("\n# Files, Passwords, Applications and Windows search (restart the mode after editing).\n# [search]\n# mode = \"smart\" # smart, exact, prefix, substring, terms, fuzzy, regex, typo\n# case = \"adaptive\" # adaptive, insensitive, sensitive, smart\n");
+        result.push_str("\n# Search (restart the mode after editing; Passwords always uses terms).\n# [search]\n# mode = \"smart\" # smart, exact, prefix, substring, terms, fuzzy, regex, typo\n# case = \"adaptive\" # adaptive, insensitive, sensitive, smart\n");
     }
     if !doc.contains_key("shortcuts") && !result.lines().any(|l| l.trim() == "# [shortcuts.files]") {
         result.push_str("\n# Context-specific keyboard shortcuts (restart Selio after editing).\n# [shortcuts.files]\n# locations = \"Ctrl+D\"\n# parent = \"Alt+Up\"\n# open_system = \"Alt+Enter\"\n# copy_path = \"Ctrl+C\"\n# [shortcuts.passwords]\n# delete = \"Ctrl+D\"\n# [shortcuts.password_editor]\n# generate = \"Ctrl+G\"\n# [shortcuts.notes]\n# save = \"Ctrl+S\"\n");
@@ -49,6 +49,9 @@ fn exclusion_template(text: &str) -> io::Result<String> {
 /// GUI-only shortcut overrides. The GUI validates bindings against its contexts.
 pub fn shortcut_config() -> io::Result<Option<toml_edit::Item>> {
     Ok(parse(&read()?)?.get("shortcuts").cloned())
+}
+pub fn password_search_settings() -> io::Result<crate::search::Settings> {
+    crate::search::password_settings(&read()?)
 }
 pub fn search_settings(profile: crate::search::Profile) -> io::Result<crate::search::Settings> {
     crate::search::settings(&read()?, profile)
@@ -525,4 +528,125 @@ fn generator_configuration() {
     assert_eq!(o.include, "ą");
     assert!(parse_generator("generator_length = -1").is_err());
     assert!(parse_generator("generator_special = 1").is_err());
+}
+
+// Optional existing repository folder for read-only password sync checks.
+// Never store SSH passwords or key contents.
+pub fn password_sync_repo() -> io::Result<Option<PathBuf>> {
+    match parse(&read()?)?.get("password_sync_repo") {
+        None => Ok(None),
+        Some(value) => value.as_str().map(PathBuf::from).filter(|path| path.is_absolute())
+            .map(Some).ok_or_else(|| io::Error::other("Invalid password repository path")),
+    }
+}
+
+pub fn save_password_sync_repo(path: &Path) -> io::Result<()> {
+    let value = path.to_str().filter(|_| path.is_absolute()).ok_or_else(|| io::Error::other("Invalid password repository path"))?;
+    modify_config(|text| {
+        let mut doc = parse(text)?;
+        doc["password_sync_repo"] = toml_edit::value(value);
+        Ok(doc.to_string())
+    })
+}
+
+
+// Pass path override is consumed by the provider, so Git and password access
+// always resolve the same directory. The old sync-only path is not used.
+pub fn password_pass_store() -> io::Result<Option<PathBuf>> {
+    match parse(&read()?)?.get("password_pass_store") {
+        None => Ok(None),
+        Some(value) => value.as_str().map(PathBuf::from).filter(|p| p.is_absolute())
+            .map(Some).ok_or_else(|| io::Error::other("Invalid Pass store path")),
+    }
+}
+pub fn save_password_pass_store(path: Option<&Path>) -> io::Result<()> {
+    modify_config(|text| {
+        let mut doc = parse(text)?;
+        if let Some(path) = path {
+            let value = path.to_str().filter(|_| path.is_absolute())
+                .ok_or_else(|| io::Error::other("Invalid Pass store path"))?;
+            doc["password_pass_store"] = toml_edit::value(value);
+        } else { doc.remove("password_pass_store"); }
+        Ok(doc.to_string())
+    })
+}
+
+fn parse_password_check(text: &str) -> io::Result<(bool,u64)> {
+    let doc = parse(text)?;
+    let enabled = match doc.get("password_auto_check") {
+        None => true, Some(v) => v.as_bool().ok_or_else(||io::Error::other("Invalid automatic check setting"))?,
+    };
+    let minutes = match doc.get("password_check_minutes") {
+        None => 1440, Some(v) => v.as_integer().filter(|n|(1..=1440).contains(n))
+            .ok_or_else(||io::Error::other("Invalid check interval"))? as u64,
+    };
+    Ok((enabled,minutes))
+}
+pub fn password_check_settings() -> io::Result<(bool,u64)> { parse_password_check(&read()?) }
+pub fn save_password_check_settings(enabled: bool, minutes: u64) -> io::Result<()> {
+    if !(1..=1440).contains(&minutes) { return Err(io::Error::other("Invalid check interval")); }
+    modify_config(|text| {
+        let mut doc = parse(text)?;
+        doc["password_auto_check"] = toml_edit::value(enabled);
+        doc["password_check_minutes"] = toml_edit::value(minutes as i64);
+        Ok(doc.to_string())
+    })
+}
+#[test]
+fn password_check_validation() {
+    assert_eq!(parse_password_check("").unwrap(),(true,1440));
+    assert_eq!(parse_password_check("password_auto_check = false\npassword_check_minutes = 2").unwrap(),(false,2));
+    assert!(parse_password_check("password_check_minutes = 0").is_err());
+}
+
+pub fn auto_detect_password_provider() -> io::Result<()> {
+    modify_config(|text| {
+        let mut doc=parse(text)?;
+        doc["password_manager"]=toml_edit::value("auto");
+        doc.remove("password_pass_store");
+        Ok(doc.to_string())
+    })
+}
+
+
+// This records initialization, not the native flags themselves. Gopass
+// remains the source of truth; an explicit later choice must not be reset
+// by every launch or upgrade.
+#[cfg(feature="password-edit")]
+const GOPASS_DEFAULTS_KEY: &str = "gopass_manual_sync_initialized";
+
+#[cfg(feature="password-edit")]
+fn gopass_defaults_initialized(text:&str)->io::Result<bool> {
+    match parse(text)?.get(GOPASS_DEFAULTS_KEY) {
+        None=>Ok(false),
+        Some(v)=>v.as_bool().ok_or_else(||io::Error::other("Invalid Gopass defaults marker")),
+    }
+}
+
+#[cfg(feature="password-edit")]
+fn initialize_gopass_defaults_text(text:&str, apply:impl FnOnce()->io::Result<()>)->io::Result<String> {
+    if gopass_defaults_initialized(text)? {return Ok(text.to_owned());}
+    // Never mark initialization as complete before both values are verified.
+    apply()?;
+    let mut doc=parse(text)?;
+    doc[GOPASS_DEFAULTS_KEY]=toml_edit::value(true);
+    Ok(doc.to_string())
+}
+
+#[cfg(feature="password-edit")]
+pub(crate) fn initialize_gopass_defaults(apply:impl FnOnce()->io::Result<()>)->io::Result<()> {
+    if gopass_defaults_initialized(&read()?)? {return Ok(());}
+    modify_config(|text|initialize_gopass_defaults_text(text,apply))
+}
+
+#[cfg(all(test,feature="password-edit"))]
+#[test]
+fn gopass_defaults_are_initialized_once_and_only_after_success() {
+    assert!(!gopass_defaults_initialized("").unwrap());
+    assert!(initialize_gopass_defaults_text("",||Err(io::Error::other("Provider failure"))).is_err());
+    let saved=initialize_gopass_defaults_text("password_manager = 'auto'\n",||Ok(())).unwrap();
+    assert!(gopass_defaults_initialized(&saved).unwrap());
+    assert_eq!(parse_password_manager(&saved).unwrap(),"auto");
+    assert_eq!(initialize_gopass_defaults_text(&saved,||panic!("must not reset user choice")).unwrap(),saved);
+    assert!(gopass_defaults_initialized("gopass_manual_sync_initialized = 'invalid'").is_err());
 }

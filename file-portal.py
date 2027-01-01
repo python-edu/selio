@@ -192,6 +192,16 @@ def supported(options):
         "current_filter" not in options or trivial(options["current_filter"]))
 
 
+def picker_command(options):
+    # The portal's current_folder may be Chromium's last upload directory.
+    # Selio's global searchable Files tab always starts at home; an explicit
+    # CLI pick or Files scope is not affected by this portal-only policy.
+    args = [str(BINARY), "pick"]
+    if not options.get("multiple", False):
+        args.append("--single")
+    return args + ["--", str(HOME)]
+
+
 def serve():
     import dbus
     import dbus.service
@@ -286,15 +296,10 @@ def serve():
             return False
 
         def pick(self, options, call_args):
-            folder = os.fsdecode(bytes(options.get("current_folder", []))).rstrip("\0")
-            if "\0" in folder or not os.path.isabs(folder) or not os.path.isdir(folder):
-                folder = str(HOME)
-            args = [str(BINARY), "pick"]
-            if not options.get("multiple", False):
-                args.append("--single")
+            args = picker_command(options)
             try:
                 self.output = tempfile.TemporaryFile()
-                self.child = subprocess.Popen(args + ["--", folder],
+                self.child = subprocess.Popen(args,
                     stdin=subprocess.DEVNULL, stdout=self.output, stderr=subprocess.DEVNULL)
             except OSError:
                 self.fallback(call_args)

@@ -76,6 +76,24 @@ impl Field {
     pub(super) fn busy(&self) -> bool { matches!(self.state, State::Reading(..) | State::Saving(_)) }
     pub(super) fn saving(&self) -> bool { matches!(self.state, State::Saving(_)) }
 
+    fn footer_actions(&self, bindings: &Bindings) -> Vec<(String,String)> {
+        let item = |key: &str, action: &str| (key.to_owned(), action.to_owned());
+        match self.state {
+            State::Reading(..) => vec![item("Esc", " cancel reading")],
+            State::Failed => vec![item("Esc", " return")],
+            State::Saving(_) => vec![item("", "Saving — please wait")],
+            State::Confirm => vec![item("Enter", " confirm overwrite"), item("Esc", " continue editing")],
+            State::Editing => {
+                let mut actions = if self.notes() {
+                    vec![(bindings.label(Action::SaveNotes), " save".into()), item("Enter", " new line")]
+                } else { vec![item("Enter", " save")] };
+                if self.password() { actions.push((bindings.label(Action::Generate), " generate".into())); }
+                actions.push(item("Esc", " cancel"));
+                actions
+            }
+        }
+    }
+
     fn input(&self) -> Input { if self.notes() { Input::Notes } else { Input::Single } }
 
     fn insert(&mut self, s: &str) -> bool {
@@ -96,7 +114,7 @@ impl Field {
         let px = |n: f32| (n * font.scale).round() as usize;
         Area { left: px(28.0), right: width.saturating_sub(px(if self.password() { 60.0 } else { 28.0 })),
             top: px(54.0), row_height: px(24.0).max(1), baseline: px(19.0),
-            rows: if self.notes() { (height.saturating_sub(px(100.0))/px(24.0).max(1)).max(1) } else { 1 } }
+            rows: if self.notes() { (height.saturating_sub(px(146.0))/px(24.0).max(1)).max(1) } else { 1 } }
     }
 
     fn toggle_eye(&mut self, mouse: (f64, f64), width: f64, scale: f64) -> bool {
@@ -172,6 +190,7 @@ impl Picker {
                 let value = field.value.as_str().to_owned();
                 let original = field.original.clone();
                 field.state = State::Saving(thread::spawn(move || {
+                    let _lock=super::sync::store_write_lock()?;
                     manager.save_field(&id, &value, original.as_deref())
                 }));
             }
@@ -205,14 +224,31 @@ impl Picker {
             },
             State::Saving(job) => match job.join() {
                 Ok(Ok(())) => {
-                    if field.original.is_none() { self.management.paths.push(field.id.clone()); }
-                    let name = field.id.rsplit('/').next().unwrap_or_default().to_owned();
+                    let id = field.id.clone();
+                    let created = field.original.is_none();
                     self.field = None;
-                    self.manage_refresh();
-                    self.selected = self.cached.iter().position(|s| *s == name).unwrap_or(0);
+                    if self.page == super::Page::Passwords {
+                        // Direct edit changes the value, not the existing identifier.
+                        self.sync.local_store_changed(self.entries.len());
+                        self.refresh();
+                        self.selected = self.cached.iter().position(|s| *s == id).unwrap_or(0);
+                        self.adjust();
+                    } else {
+                        if created { self.management.paths.push(id.clone()); }
+                        self.sync.local_store_changed(self.management.paths.len());
+                        let name = id.rsplit('/').next().unwrap_or_default();
+                        self.manage_refresh();
+                        self.selected = self.cached.iter().position(|s| s == name).unwrap_or(0);
+                    }
                 }
                 Ok(Err(e)) if e.kind() == io::ErrorKind::AlreadyExists => {
                     self.error = "Entry changed. Reopen Manage passwords".into();
+                }
+                Ok(Err(e)) if e.to_string()==super::sync::STORE_BUSY => {
+                    self.error=super::sync::STORE_BUSY.into();
+                }
+                Ok(Err(e)) if e.to_string()==selio::pass::MANUAL_SYNC_REQUIRED => {
+                    self.error=selio::pass::MANUAL_SYNC_REQUIRED.into();
                 }
                 _ => self.error = "Save failed. Check the store before retrying".into(),
             },
@@ -227,18 +263,23 @@ impl Field {
         if let Some(generator) = &mut self.generator { generator.draw(buf, w, h, font, error, focused); return; }
         let px = |n: usize| (n as f32 * font.scale).round() as usize;
         let label = if self.password() { "Password" } else { self.id.rsplit('/').next().unwrap_or_default() };
-        let hint = if self.password() { bindings.label(Action::Generate) } else if self.notes() { bindings.label(Action::SaveNotes) } else { String::new() };
+        let hint = "F1: Help";
         header_text(buf, w, h, font, px(20), label, 0xc5ad78);
-        text(buf, w, h, font, w.saturating_sub(px(20) + text_width(font, &hint)), px(31), &hint, 0xaaaaaa);
+        text(buf, w, h, font, w.saturating_sub(px(20) + text_width(font, hint)), px(31), hint, 0xaaaaaa);
         let area = self.area(w,h,font);
         let bottom = px(60) + area.rows * area.row_height;
         let status = match self.state {
             State::Reading(..) => "Reading…",
             State::Saving(_) => "Saving…",
-            State::Confirm => "Overwrite entry?  Enter to confirm / Esc to edit",
+            State::Confirm => "Overwrite this entry?",
             _ => error,
         };
-        text(buf, w, h, font, px(20), bottom + px(26), status, 0xefc36b);
+        // Status/error and hints stay apart, including the multiline notes editor.
+        let status_baseline = h.saturating_sub(px(45));
+        text(buf, w, h, font, px(20), status_baseline, status, 0xefc36b);
+        let mut items = self.footer_actions(bindings);
+        if !self.saving() { items = super::render::with_quit_hint(items,w,font); }
+        super::render::footer_hints(buf,w,h,font,&items);
         if w <= px(100) || h < bottom || self.busy() || matches!(self.state, State::Failed) { return; }
         let bg = 0x2b2e33;
         for y in px(50)..bottom { buf[y*w+px(20)..(y+1)*w-px(20)].fill(bg); }
@@ -265,6 +306,20 @@ mod tests {
     use super::*;
     fn new(name: &str) -> Field {
         Field::open(format!("a/b/{name}"), false, Manager::Gopass)
+    }
+
+    #[test]
+    fn footer_explains_all_save_and_cancel_states() {
+        let bindings = Bindings::default();
+        let mut f = new("user");
+        assert_eq!(f.footer_actions(&bindings), vec![("Enter".to_owned()," save".to_owned()),("Esc".to_owned()," cancel".to_owned())]);
+        f.state = State::Confirm;
+        assert_eq!(f.footer_actions(&bindings)[0], ("Enter".to_owned()," confirm overwrite".to_owned()));
+        let f = new("notes");
+        assert_eq!(f.footer_actions(&bindings)[0].0, "Ctrl+S");
+        assert!(f.footer_actions(&bindings).iter().any(|(key,action)| key == "Enter" && action == " new line"));
+        let f = new("password");
+        assert!(f.footer_actions(&bindings).iter().any(|(key,_)| key == "Ctrl+G"));
     }
 
     #[test]

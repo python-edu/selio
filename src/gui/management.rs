@@ -2,6 +2,25 @@
 use super::{Page, Picker};
 use selio::pass::valid_field_component as valid_name;
 
+// Only identifiers and the search query are retained; never decrypted values.
+#[derive(Default)]
+pub(super) struct Bookmark {
+    query: String,
+    selected: Option<String>,
+}
+impl Bookmark {
+    fn new(query: &str, rows: &[String], selected: usize) -> Self {
+        Self { query: query.to_owned(), selected: rows.get(selected).cloned() }
+    }
+    fn index(&self, rows: &[String]) -> usize {
+        self.selected.as_ref().and_then(|id| rows.iter().position(|row| row == id)).unwrap_or(0)
+    }
+}
+
+fn editable_id(id: &str) -> bool {
+    !id.starts_with('-') && id.split('/').count() == 3 && id.split('/').all(valid_name)
+}
+
 #[derive(Default)]
 pub(super) struct Browser {
     pub(super) paths: Vec<String>,
@@ -9,7 +28,7 @@ pub(super) struct Browser {
 }
 impl Browser {
     pub(super) fn heading(&self) -> String {
-        format!("Manage passwords / {}", if self.scope.is_empty() { "Groups".into() } else { self.scope.join(" / ") })
+        if self.scope.is_empty() { "Groups".into() } else { self.scope.join(" / ") }
     }
     pub(super) fn fields_page(&self) -> bool { self.scope.len() == 2 }
     pub(super) fn missing(&self, field: &str) -> bool {
@@ -35,6 +54,44 @@ impl Browser {
 }
 
 impl Picker {
+    pub(super) fn begin_password_management(&mut self) {
+        if self.daily_pull.is_some() {self.error="Automatic download in progress; passwords can still be copied".into();return;}
+        if self.page != Page::Passwords || self.password_list.is_some() || self.manager.is_none() { return; }
+        self.password_bookmark = Some(Bookmark::new(self.query.as_str(), &self.cached, self.selected));
+        self.management = Browser { paths: std::mem::take(&mut self.entries), scope: Vec::new() };
+        self.manage_refresh();
+    }
+
+    pub(super) fn return_to_passwords(&mut self) {
+        self.password_list = None;
+        let bookmark = self.password_bookmark.take().unwrap_or_default();
+        if self.manager.is_none() {
+            self.load();
+            self.query.set(bookmark.query);
+            self.refresh();
+            return;
+        }
+        let entries = std::mem::take(&mut self.management.paths);
+        self.reset_page(Page::Passwords);
+        self.entries = entries;
+        self.search_settings = selio::config::password_search_settings().ok();
+        self.query.set(bookmark.query.clone());
+        self.refresh();
+        self.selected = bookmark.index(&self.cached);
+        self.adjust();
+    }
+
+    pub(super) fn edit_selected_password(&mut self) {
+        if self.daily_pull.is_some() {self.error="Automatic download in progress; passwords can still be copied".into();return;}
+        if self.page != Page::Passwords || self.password_list.is_some() { return; }
+        let (Some(manager), Some(id)) = (self.manager.clone(), self.cached.get(self.selected).cloned()) else { return };
+        // Use the existing independent-field editor only for its supported hierarchy.
+        if !editable_id(&id) { self.error = "Editing requires a group / subject / field entry".into(); return; }
+        self.error.clear();
+        self.query.stop_drag();
+        self.field = Some(super::field::Field::open(id, true, manager));
+    }
+
     pub(super) fn manage_refresh(&mut self) {
         self.reset_page(Page::Manage);
         match selio::config::password_fields() {
@@ -59,7 +116,7 @@ impl Picker {
         }
     }
     pub(super) fn manage_back(&mut self) {
-        if self.management.scope.pop().is_some() { self.manage_refresh(); } else { self.menu(); }
+        if self.management.scope.pop().is_some() { self.manage_refresh(); } else { self.return_to_passwords(); }
     }
 }
 #[cfg(test)]
@@ -71,6 +128,22 @@ mod tests {
         assert!(valid_name("zażółć"));
         for name in ["", ".", "..", "a/b", "a\\b", " a", "a.", "a:b"] {
             assert!(!valid_name(name));
+        }
+    }
+    #[test]
+    fn bookmark_preserves_identity_not_row_number() {
+        let original = vec!["a/b/password".into(), "c/d/password".into()];
+        let saved = Bookmark::new("pass", &original, 1);
+        assert_eq!(saved.query, "pass");
+        assert_eq!(saved.index(&["c/d/password".into(), "a/b/password".into()]), 0);
+        assert_eq!(saved.index(&["a/b/password".into(), "c/d/password".into()]), 1);
+        assert_eq!(saved.index(&[]), 0);
+    }
+    #[test]
+    fn direct_edit_respects_existing_field_contract() {
+        assert!(editable_id("a/b/password"));
+        for id in ["legacy", "a/b", "a/b/c/d", "-a/b/c", "a/../c", "a/b/*"] {
+            assert!(!editable_id(id));
         }
     }
     #[test]

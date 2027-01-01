@@ -80,13 +80,38 @@ fn entry_exists(root: &Path, identifier: &str) -> io::Result<bool> {
 
 #[derive(Clone, Debug)]
 pub enum Manager { Pass(PathBuf), Gopass }
+// Request local-only operation. Also deny transports in any native Git
+// child; this environment variable is not a sandbox for non-native backends.
+fn local_gopass_command() -> Command {
+    let mut cmd=Command::new("gopass");
+    cmd.arg("--nosync").env("CHECKPOINT_DISABLE","1").env("GIT_ALLOW_PROTOCOL","");
+    cmd
+}
+#[cfg(feature="password-edit")]
+pub const MANUAL_SYNC_REQUIRED: &str = "Disable Gopass Automatic sync and Automatic push in Settings / Manager first";
+
+#[cfg(feature="password-edit")]
+fn disable_native_auto_sync(mut setting:impl FnMut(&str,Option<bool>)->io::Result<bool>)->io::Result<()> {
+    // Disable upload first. Attempt both even if one fails; never report
+    // success until the native read-back confirms both are disabled.
+    let mut disable=|key: &str|->io::Result<()> {
+        if matches!(setting(key,None),Ok(false)) {return Ok(());}
+        if !setting(key,Some(false))? {Ok(())}
+        else {Err(io::Error::other("Gopass automatic transfer remains enabled"))}
+    };
+    let push=disable("core.autopush");
+    let sync=disable("core.autosync");
+    push?;
+    sync
+}
+
 impl Manager {
     pub fn selected() -> io::Result<Self> {
         let setting = crate::config::password_manager()?;
         let available = crate::config::available;
         match setting.as_str() {
             "auto" if available("gopass") => Ok(Self::Gopass),
-            "auto" | "pass" if available("pass") => Ok(Self::Pass(store_path()?)),
+            "auto" | "pass" if available("pass") => Ok(Self::Pass(match crate::config::password_pass_store()? { Some(path) => path, None => store_path()? })),
             "gopass" if available("gopass") => Ok(Self::Gopass),
             _ => Err(io::Error::other(format!("Password manager unavailable: {setting}"))),
         }
@@ -100,6 +125,98 @@ impl Manager {
             format!("auto ({})", Self::selected().map(|manager| manager.name()).unwrap_or("unavailable"))
         } else { setting })
     }
+    /// Select an existing root through the actual provider. Never create,
+    /// initialize, clone or move a password store here.
+    pub fn set_existing_store(&self, root: &Path) -> io::Result<()> {
+        if !root.is_absolute() || !root.is_dir() || !root.join(".git").exists() {
+            return Err(io::Error::other("Choose an existing password Git repository"));
+        }
+        match self {
+            Self::Pass(_) => crate::config::save_password_pass_store(Some(root)),
+            Self::Gopass => {
+                let mut cmd = local_gopass_command();
+                cmd.args(["config","mounts.path"]).arg(root);
+                let started = std::time::Instant::now();
+                capture(cmd,&||started.elapsed() >= std::time::Duration::from_secs(8))?;
+                if self.repository_root()?.canonicalize()? != root.canonicalize()? {
+                    return Err(io::Error::other("Gopass did not select the requested folder; check its configuration"));
+                }
+                Ok(())
+            }
+        }
+    }
+
+    /// Full variant only: apply the safe native defaults once per Selio
+    /// configuration (also after installing Gopass later). No Git transfer.
+    pub fn initialize_password_defaults(&self) -> io::Result<()> {
+        #[cfg(feature="password-edit")]
+        if matches!(self,Self::Gopass) {
+            crate::config::initialize_gopass_defaults(|| {
+                self.repository_root()?; // never initialize an absent store
+                disable_native_auto_sync(|key,value|self.gopass_bool(key,value))?;
+                Ok(())
+            })?;
+        }
+        Ok(())
+    }
+
+    /// Native Gopass preferences. No implicit sync when inspecting or saving.
+    pub fn gopass_bool(&self, key:&str, value:Option<bool>) -> io::Result<bool> {
+        if !matches!(self,Self::Gopass) || !matches!(key,"core.autosync"|"core.autopush") {
+            return Err(io::Error::other("Unsupported provider setting"));
+        }
+        let query=|value:Option<bool>| {
+            let mut cmd=local_gopass_command();
+            cmd.args(["config",key]);
+            if let Some(v)=value {cmd.arg(if v {"true"}else{"false"});}
+            let start=std::time::Instant::now();
+            capture(cmd,&||start.elapsed()>=std::time::Duration::from_secs(8))
+        };
+        if let Some(v)=value {query(Some(v))?;}
+        let output=query(None)?;
+        let text=output.trim();
+        let raw=text.split_once('=').map(|(_,v)|v.trim()).unwrap_or(text);
+        let result=raw.parse::<bool>().map_err(|_|io::Error::other("Provider setting not supported or unreadable"))?;
+        if value.is_some_and(|expected|expected!=result) {return Err(io::Error::other("Provider did not save setting"));}
+        Ok(result)
+    }
+
+    /// Return only a version token, not arbitrary command output.
+    pub fn version(&self) -> Option<String> {
+        let mut cmd = if matches!(self,Self::Gopass) {local_gopass_command()}else{Command::new(self.name())};
+        cmd.arg("--version");
+        let started = std::time::Instant::now();
+        let output = capture(cmd, &|| started.elapsed() >= std::time::Duration::from_secs(3)).ok()?;
+        output.split_whitespace().find_map(|token| {
+            let token = token.trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != '.');
+            let number = token.strip_prefix('v').unwrap_or(token);
+            let parts: Vec<_> = number.split('.').collect();
+            (parts.len() >= 2 && parts.len() <= 4 && parts.iter().all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))).then(|| number.to_owned())
+        })
+    }
+
+    /// Discover the exact active provider's root without listing or decrypting
+    /// any additional secrets. A Git service must not guess from another store.
+    pub fn repository_root(&self) -> io::Result<PathBuf> {
+        let root = match self {
+            Self::Pass(root) => {
+                if root.is_absolute() { root.clone() } else { std::env::current_dir()?.join(root) }
+            }
+            Self::Gopass => {
+                let mut cmd = local_gopass_command();
+                cmd.args(["config", "mounts.path"]);
+                let started = std::time::Instant::now();
+                let value = capture(cmd, &|| started.elapsed() >= std::time::Duration::from_secs(5))?;
+                gopass_root_from_config(&value, &crate::files::home()?)?
+            }
+        };
+        // Preserve the normal OS path for external Git (not the Windows
+        // canonical extended-length prefix). The Git worker validates it.
+        if !root.is_dir() || !root.join(".git").exists() {
+            return Err(io::Error::other("Password store is not a Git repository"));
+        }
+        Ok(root)
+    }
     pub fn entries(&self) -> io::Result<Vec<String>> {
         self.entries_until(&|| false)
     }
@@ -108,7 +225,7 @@ impl Manager {
         match self {
             Self::Pass(root) => entries_until(root, cancel),
             Self::Gopass => {
-                let mut command = Command::new("gopass");
+                let mut command = local_gopass_command();
                 command.args(["list", "--flat"]);
                 let text = capture(command, cancel)?;
                 let mut names: Vec<_> = text.lines().filter(|s| valid_identifier(s)).map(str::to_owned).collect();
@@ -142,8 +259,10 @@ impl Manager {
                 cmd
             }
             Self::Gopass => {
-                let mut cmd = Command::new("gopass");
-                cmd.args(["show", "-o", "--", identifier]);
+                let mut cmd = local_gopass_command();
+                // An entry may disappear during a background pull. Never
+                // copy a fuzzy match for a deleted or renamed identifier.
+                cmd.args(["show", "-o", "--nofuzzysearch", "--", identifier]);
                 cmd
             }
         };
@@ -157,6 +276,27 @@ impl Manager {
     }
 
 }
+fn gopass_root_from_config(output: &str, home: &Path) -> io::Result<PathBuf> {
+    let line = output.trim_end_matches(['\r','\n']);
+    // Accept only a single path (or its known config-key prefix). Do not
+    // expand shell variables, execute command text, or guess default paths.
+    let value = line.strip_prefix("mounts.path = ").unwrap_or(line);
+    if value.is_empty() || value.chars().any(char::is_control) {
+        return Err(io::Error::other("Invalid Gopass store path"));
+    }
+    let path = if let Some(relative) = value.strip_prefix("~/") {
+        home.join(relative)
+    } else if cfg!(windows) && value.starts_with("~\\") {
+        home.join(&value[2..])
+    } else if value == "~" {
+        home.to_owned()
+    } else {
+        PathBuf::from(value)
+    };
+    if !path.is_absolute() { return Err(io::Error::other("Gopass did not return an absolute store path")); }
+    Ok(path)
+}
+
 fn capture(mut command: Command, cancel: &impl Fn() -> bool) -> io::Result<String> {
     command
         .stdin(std::process::Stdio::null())
@@ -209,6 +349,28 @@ fn valid_identifier(name: &str) -> bool {
 mod tests {
     use super::*;
     #[test]
+    fn gopass_root_config_parsing() {
+        let root = tempfile::tempdir().unwrap();
+        let home = root.path();
+        let expected = home.join("password store");
+        assert_eq!(gopass_root_from_config("~/password store\n", home).unwrap(), expected);
+        assert_eq!(gopass_root_from_config(&format!("mounts.path = {}\r\n", expected.display()), home).unwrap(), expected);
+        assert_eq!(gopass_root_from_config(&format!("{}\n", expected.display()), home).unwrap(), expected);
+        for invalid in ["", "relative/path", "one\ntwo", "$HOME/.password-store", "mounts.path = "] {
+            assert!(gopass_root_from_config(invalid,home).is_err());
+        }
+    }
+
+    #[test]
+    fn pass_root_discovery_requires_git_marker() {
+        let dir = tempfile::tempdir().unwrap();
+        let manager = Manager::Pass(dir.path().to_owned());
+        assert!(manager.repository_root().is_err());
+        fs::create_dir(dir.path().join(".git")).unwrap();
+        assert_eq!(manager.repository_root().unwrap(), dir.path());
+    }
+
+    #[test]
     fn cancelled_listing() {
         let root = tempfile::tempdir().unwrap();
         let manager = Manager::Pass(root.path().to_owned());
@@ -233,4 +395,16 @@ mod tests {
         fs::remove_dir_all(&root).unwrap();
         assert_eq!(result.unwrap(), ["shop/password", "shop/user"]);
     }
+}
+
+#[cfg(all(test,feature="password-edit"))]
+#[test]
+fn native_defaults_disable_both_gopass_settings_and_fail_closed() {
+    let mut writes=Vec::new();
+    disable_native_auto_sync(|key,value| {
+        if let Some(flag)=value {writes.push((key.to_owned(),flag));Ok(flag)} else {Ok(true)}
+    }).unwrap();
+    assert_eq!(writes,vec![("core.autopush".to_owned(),false),("core.autosync".to_owned(),false)]);
+    assert!(disable_native_auto_sync(|_,_|Ok(true)).is_err());
+    disable_native_auto_sync(|_,value| {assert!(value.is_none());Ok(false)}).unwrap();
 }

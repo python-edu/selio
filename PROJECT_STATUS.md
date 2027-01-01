@@ -281,3 +281,100 @@ Network accepted on Debian (90/108) and Windows (88/105), commit 036dd46.
 Windows global chooser replacement is not provided by a documented
 XDG-style API; implement an optional clipboard bridge with Alt+O and
 explicit paste (native verification pending). Linux portal is unchanged.
+
+### Password navigation
+
+- Passwords and Manage passwords share a tab header; the read-only build displays the latter disabled.
+- Full builds use Tab/header, Ctrl+E for a selected independent field, and Ctrl+N for the existing creation workflow. Query and selected identifier survive switching.
+- Repository synchronization remains a separate next step; periodic read-only checks and explicit pull/push only, with ahead/behind status, configured Git identity and no automatic provider sync. Native tests and disposable-store smoke tests are required before acceptance.
+
+- Password UI ergonomics: remove duplicate main-menu management row; grouped, smaller footer hints and state-dependent field save/cancel instructions. Preserve the delete mouse hit target at its new position.
+
+- Unified footer typography for all picker pages, help, file chooser, field editor, delete confirmation, generator and updater. All clickable confirmation/cancel targets follow the exact new text geometry.
+
+- Unified structured footer hints across the list views and help; contextual
+  English descriptions and matching compact visual style. Sync is now a
+  separate password tab in both variants. It checks status using read-only
+  Git over SSH, on opening the configured password UI and every five minutes;
+  no fetch, pull or push. Explicit transfer operations and provider
+  auto-sync prevention remain outstanding. Debian report confirms 92/114
+  Rust tests and Linux installer smoke tests passed; Windows and interactive
+  Sync verification remain pending. Current Debian provider is Gopass 1.18.2
+  with no additional mounts; keep Pass and future compatible adapters.
+  Use ordinary Git commit history, not separate connection/transfer logs.
+
+- Detect active Pass/Gopass Git stores automatically through the provider;
+  manual path selection is a fallback. Native verification pending.
+
+- Auto root accepted on Debian: 94/116 Rust tests and installer passed;
+  screenshot confirms remote status. Separate Sync, Repository (scrollable
+  Overview/Details) and password Settings tabs now replace the previous Sync
+  menu. Provider/store configuration, existing remote/upstream and periodic
+  check settings added; native compilation and verification pending. No
+  transfers or provider auto-sync enforcement yet.
+
+- Password tabs compiled and tests passed on Debian (98/120 tests); follow-up
+  improves SSH failure classification, audit timestamps, keyboard navigation
+  and provider selection. Native verification pending.
+
+- Repository diagnostics tested on Debian: 100/122 Rust tests passed.
+  Daily check snapshot, immediate view switching, grouped password settings
+  and native Gopass options added; native verification pending.
+
+- Password Settings uses Selio / Git / Manager sub-tabs rather than a section
+  menu. Contextual footer labels show Ctrl+Q only when Escape is not a quit
+  action and quitting is safe; update cancellation can explicitly quit after cleanup.
+
+- Repository snapshot preserves the validated endpoint with a successful
+  remote commit. Local HEAD metadata distinguishes author and committer;
+  Pull / Push status is confined to Sync. Gopass requests local-only
+  commands and gates writes on disabled, verified native auto flags.
+  Native provider integration still requires testing with disposable stores.
+
+- Repository Enter / Check now requests coalesce behind automatic work and
+  upgrade pending store discovery. Both audit views show live check
+  feedback, and timestamps include seconds.
+
+
+- Explicit Repository Check now can invoke a short-lived native masked SSH
+  askpass helper; scheduled checks disable askpass and show authentication
+  status only. Host verification stays strict. Requires native compilation
+  and disposable-store authentication testing. No transfer actions added.
+
+
+- Debian manual-auth patch: 111 read-only and 134 full Rust tests passed,
+  installer smoke test passed; manual Check now succeeded using existing
+  credentials. The requested authentication prompt itself remains to be
+  tested without agent/key access.
+- Follow-up: display only the commit recorder and commit date in local time;
+  identify native Gopass flags and initialize both false once in full builds.
+  Global portal Pick starts at home independently of the caller's remembered
+  upload directory. Portal helper tests and isolated Linux installer pass;
+  native Rust/Gopass tests and live portal verification remain pending.
+
+
+### Password repository daily download (development)
+The daily download is triggered once per local calendar day by the first
+graphical Selio launch, not a resident service or periodic timer. The helper
+only reads the selected password repository's configured SSH branch, and
+applies a clean fast-forward locally. Manual Check now fetches without
+applying changes; Sync / Enter explicitly pulls. Push is not implemented in
+this stage. The previous status-check interval is superseded. Both builds
+can receive updates; local editing remains a full-build feature.
+The implementation uses Rust's standard file locking API (Rust 1.89 or newer).
+Validate on disposable password stores before enabling on production stores.
+
+
+### Selio 0.3.2 release candidate
+
+The previous password performance patch passed 117 read-only and 142 full
+Rust tests on Debian (plus one launcher test in each build), the Linux
+installer smoke test, and the user confirmed responsive password listing.
+This release candidate adds missing-state recovery, cross-window mutation
+locking, local comparison refresh after edits and explicitly confirmed
+manual SSH upload. Both feature variants require a fresh native test run;
+the new Push must also be tested with a disposable remote, including
+cancelled authentication, divergence, and readonly behavior. The release
+is not published until both native builders upload matching packages and
+the existing server publisher succeeds. Native Wayland window switching
+and macOS are not release claims.

@@ -19,6 +19,18 @@ class PortalTest(unittest.TestCase):
         self.assertFalse(portal.supported({"choices": ["choice"]}))
         self.assertFalse(portal.supported({"future_option": True}))
 
+    def test_picker_does_not_inherit_last_browser_upload_folder(self):
+        with tempfile.TemporaryDirectory() as temp:
+            home = Path(temp)
+            share = home / "wymiana"
+            share.mkdir()
+            with patch.object(portal, "HOME", home):
+                args = portal.picker_command({"current_folder": bytes(str(share), "utf-8") + b"\0"})
+                self.assertEqual(args[1:], ["pick", "--single", "--", str(home)])
+                args = portal.picker_command({"multiple": True, "current_folder": b"/mnt/wymiana\0"})
+                self.assertEqual(args[1:], ["pick", "--", str(home)])
+                self.assertEqual(portal.picker_command({})[-1], str(home))
+
     def test_config_preserves_other_choices(self):
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp)

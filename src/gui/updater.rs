@@ -18,6 +18,7 @@ pub(super) struct Updater {
     source: String,
     state: State,
     cancel: Arc<AtomicBool>,
+    quit_after_cancel: bool,
 }
 
 fn confirm_key(event: &KeyEvent, modifiers: winit::keyboard::ModifiersState) -> bool {
@@ -28,6 +29,8 @@ impl Updater {
     pub(super) fn busy(&self) -> bool {
         self.cancellable() || matches!(self.state, State::Installing(_))
     }
+
+    pub(super) fn can_quit(&self) -> bool { !matches!(self.state, State::Installing(_)) }
 
     fn cancellable(&self) -> bool {
         matches!(self.state, State::Checking(_) | State::Downloading(_))
@@ -53,6 +56,21 @@ impl Updater {
         if self.back_hint().is_some() { rows.push(("Esc".into(), if self.cancellable() { "Cancel operation" } else { "Return" })); }
         if self.busy() && !self.cancellable() { rows.push(("—".into(), "Installing; cannot interrupt")); }
         rows
+    }
+
+    fn footer_actions(&self) -> Vec<(bool, (String, String))> {
+        let mut actions = Vec::new();
+        if let Some(action) = self.action() {
+            if let Some((key, description)) = action.split_once(':') {
+                actions.push((true, (key.to_owned(), description.to_owned())));
+            }
+        }
+        if let Some(back) = self.back_hint() {
+            if let Some((key, description)) = back.split_once(':') {
+                actions.push((false, (key.to_owned(), description.to_owned())));
+            }
+        }
+        actions
     }
 
     pub(super) fn draw(&self, buf: &mut [u32], w: usize, h: usize, font: &ScaledFont) {
@@ -81,24 +99,20 @@ impl Updater {
         if matches!(self.state, State::Available(_) | State::Ready(_)) {
             render::text(buf,w,h,font,px(20.0),px(214.0),"Unsigned release – use only a trusted source.",0xdfab80);
         }
-        let top = h.saturating_sub(px(34.0));
-        if top < h { buf[top*w..(top+1)*w].fill(0x414449); }
-        let baseline = h.saturating_sub(px(12.0));
-        if let Some(action) = self.action() { render::text(buf,w,h,font,px(20.0),baseline,action,0x9acb8b); }
-        if let Some(back) = self.back_hint() {
-            render::text(buf,w,h,font,w.saturating_sub(px(20.0)+render::text_width(font,back)),baseline,back,0xaaaaaa);
-        }
+        let mut items: Vec<_> = self.footer_actions().into_iter().map(|(_, label)| label).collect();
+        if self.can_quit() { items.push(("Ctrl+Q".into(), " quit".into())); }
+        render::footer_hints(buf,w,h,font,&items);
     }
 
     fn clicked(&self, w: usize, h: usize, font: &ScaledFont, mouse: (f64,f64)) -> Option<bool> {
         let px = |n: f32| (n * font.scale).round() as usize;
         if mouse.1 < h.saturating_sub(px(34.0)) as f64 || mouse.1 >= h as f64 { return None; }
-        if let Some(back) = self.back_hint() {
-            let back_x = w.saturating_sub(px(20.0)+render::text_width(font, back));
-            if mouse.0 >= back_x as f64 && mouse.0 < w as f64 { return Some(false); }
-        }
-        if let Some(action) = self.action() {
-            if mouse.0 >= px(20.0) as f64 && mouse.0 < (px(20.0)+render::text_width(font,action)) as f64 { return Some(true); }
+        let (actions, items): (Vec<_>, Vec<_>) = self.footer_actions().into_iter().unzip();
+        let right = w.saturating_sub(px(20.0));
+        for (area, action) in render::footer_positions(font,&items).into_iter().zip(actions) {
+            if (area.start as f64..area.end.min(right) as f64).contains(&mouse.0) {
+                return Some(action);
+            }
         }
         None
     }
@@ -114,7 +128,7 @@ impl Picker {
         let url = source.clone();
         let cancel = Arc::new(AtomicBool::new(false));
         let token = cancel.clone();
-        self.updater = Some(Updater { source, cancel, state: State::Checking(thread::spawn(move || update::check(&url, &token))) });
+        self.updater = Some(Updater { source, cancel, quit_after_cancel: false, state: State::Checking(thread::spawn(move || update::check(&url, &token))) });
     }
 
     pub(super) fn open_update_result(&mut self, status: &str, version: &str) {
@@ -122,7 +136,7 @@ impl Picker {
         let source = selio::config::update_source().unwrap_or_default();
         let (message, success) = update::result_notice(status, version, update::VERSION);
         if !success { crate::diagnostic::record("Update result needs attention", None); }
-        self.updater = Some(Updater { source, state: State::Result(message, success), cancel: Arc::new(AtomicBool::new(false)) });
+        self.updater = Some(Updater { source, quit_after_cancel: false, state: State::Result(message, success), cancel: Arc::new(AtomicBool::new(false)) });
     }
 
     pub(super) fn poll_update(&mut self, el: &ActiveEventLoop) {
@@ -135,8 +149,16 @@ impl Picker {
         };
         if !finished { return; }
         if dialog.cancel.load(Ordering::Relaxed) {
+            let quit = dialog.quit_after_cancel;
+            // Join the completed worker and drop any prepared download before exiting.
+            match std::mem::replace(&mut dialog.state, State::Message(String::new())) {
+                State::Checking(job) => { let _ = job.join(); }
+                State::Downloading(job) => { let _ = job.join(); }
+                _ => {}
+            }
             self.updater = None;
-            if let Some(w) = &self.window { w.request_redraw(); }
+            if quit { el.exit(); }
+            else if let Some(w) = &self.window { w.request_redraw(); }
             return;
         }
         dialog.state = match std::mem::replace(&mut dialog.state, State::Message(String::new())) {
@@ -187,7 +209,12 @@ impl Picker {
 
     pub(super) fn update_key(&mut self, event: &KeyEvent, el: &ActiveEventLoop) {
         if super::shortcuts::ctrl(&event.logical_key, self.modifiers, "q") {
-            if self.updater.as_ref().is_some_and(Updater::busy) { self.close_update(); } else { el.exit(); }
+            if let Some(dialog) = &mut self.updater {
+                if dialog.cancellable() {
+                    dialog.quit_after_cancel = true;
+                    dialog.cancel.store(true, Ordering::Relaxed);
+                } else if dialog.can_quit() { el.exit(); }
+            }
         } else if self.modifiers.is_empty() && event.logical_key == Key::Named(NamedKey::Escape) {
             self.close_update();
         } else if confirm_key(event, self.modifiers) {

@@ -8,6 +8,18 @@ fn run() -> io::Result<()> {
     // Pick is a synchronous caller protocol. Never detach it or redirect
     // stdout: the invoking application is waiting for its selected paths.
     let native: Vec<_> = env::args_os().skip(1).collect();
+    // Private OpenSSH helper protocol, before normal launcher dispatch.
+    if let Some(guard) = env::var_os("SELIO_ASKPASS_GUARD") {
+        let [prompt] = native.as_slice() else { return Err(io::Error::other("Invalid SSH authentication request")); };
+        // Never answer trust/confirmation or informational requests.
+        if env::var_os("SSH_ASKPASS_PROMPT").is_some_and(|p| !p.is_empty()) {
+            return Err(io::Error::other("Unsupported SSH prompt"));
+        }
+        let deadline = env::var("SELIO_ASKPASS_DEADLINE").ok().and_then(|v| v.parse::<u64>().ok())
+            .ok_or_else(|| io::Error::other("Missing authentication deadline"))?;
+        return gui::open_ssh_askpass(&prompt.to_string_lossy(), guard.into(), deadline);
+    }
+
     if native.first().is_some_and(|s| s == "pick") {
         let mut multiple = true;
         let mut rest = &native[1..];
@@ -22,6 +34,17 @@ fn run() -> io::Result<()> {
         return gui::open_pick(root, multiple);
     }
     let mut args: Vec<String> = env::args().skip(1).collect();
+    if matches!(args.as_slice(), [flag] if flag=="--daily-password-pull") {return gui::daily_password_pull();}
+    if matches!(args.as_slice(), [flag] if flag=="--initialize-password-defaults") {
+        #[cfg(feature="password-edit")]
+        if selio::config::available("gopass") {
+            let manager=selio::pass::Manager::selected()?;
+            manager.initialize_password_defaults().inspect_err(|_| {
+                eprintln!("Cannot verify Gopass manual-sync defaults; check Passwords / Settings / Manager");
+            })?;
+        }
+        return Ok(());
+    }
     if let [flag, text] = args.as_slice() {
         if flag == "--clipboard-owner" { return selio::clipboard::owner(text == "secret"); }
     }
@@ -91,7 +114,7 @@ fn run() -> io::Result<()> {
             for entry in selio::pass::Manager::selected()?.entries()? { println!("{entry}"); }
         }
         [mode, action, query] if mode == "pass" && action == "search" => {
-            let settings = selio::config::search_settings(selio::search::Profile::Selector)?;
+            let settings = selio::config::password_search_settings()?;
             let compiled = selio::search::compile(query, settings).map_err(|_| io::Error::other("Invalid search query"))?;
             let corpus = selio::search::CandidateCorpus::new(selio::pass::Manager::selected()?.entries()?);
             let cancel = std::sync::atomic::AtomicBool::new(false);
@@ -115,5 +138,5 @@ fn run() -> io::Result<()> {
 }
 
 fn main() {
-    if let Err(error) = run() { diagnostic::record("Startup or command failed", Some(error.kind())); std::process::exit(1); }
+    if let Err(error) = run() { if env::var_os("SELIO_ASKPASS_GUARD").is_none() { diagnostic::record("Startup or command failed", Some(error.kind())); } std::process::exit(1); }
 }

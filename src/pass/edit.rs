@@ -31,9 +31,13 @@ fn decode(id: &str, mut text: String) -> io::Result<String> {
     Ok(text)
 }
 
+fn manual_flags_disabled(sync: Option<bool>, push: Option<bool>) -> bool {
+    sync==Some(false) && push==Some(false)
+}
+
 impl Manager {
     fn field_command(&self) -> Command {
-        let mut cmd = Command::new(self.name());
+        let mut cmd = if matches!(self,Self::Gopass) {super::local_gopass_command()}else{Command::new(self.name())};
         if let Self::Pass(root) = self { cmd.env("PASSWORD_STORE_DIR", root); }
         #[cfg(windows)]
         {
@@ -41,6 +45,17 @@ impl Manager {
             cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
         }
         cmd
+    }
+
+    // Fail closed on unknown provider settings: --nosync alone must not be
+    // assumed to override every version's post-commit automatic push.
+    fn require_manual_sync(&self) -> io::Result<()> {
+        if matches!(self, Self::Gopass) &&
+            !manual_flags_disabled(self.gopass_bool("core.autosync",None).ok(),
+                                   self.gopass_bool("core.autopush",None).ok()) {
+            return Err(io::Error::other(super::MANUAL_SYNC_REQUIRED));
+        }
+        Ok(())
     }
 
     fn delete_command(&self, id: &str) -> Command {
@@ -78,6 +93,7 @@ impl Manager {
 
     /// Remove one exact existing entry, then return a fresh list without decrypting.
     pub fn delete_entry(&self, id: &str) -> io::Result<Vec<String>> {
+        self.require_manual_sync()?;
         self.delete_entry_with(id, |mut cmd| {
             if cmd.status()?.success() { Ok(()) } else { Err(io::Error::other("Entry deletion failed")) }
         })
@@ -111,6 +127,7 @@ impl Manager {
     pub fn save_field(&self, id: &str, value: &str, original: Option<&str>) -> io::Result<()> {
         validate(id)?;
         check_value(id, value)?;
+        self.require_manual_sync()?;
         let conflict = match original {
             Some(old) => self.read_field(id, &|| false)? != old,
             None => match self {
@@ -135,12 +152,24 @@ mod tests {
     use super::*;
 
     #[test]
+    fn gopass_writes_require_both_auto_flags_disabled() {
+        for sync in [None,Some(true),Some(false)] {
+            for push in [None,Some(true),Some(false)] {
+                assert_eq!(manual_flags_disabled(sync,push),sync==Some(false)&&push==Some(false));
+            }
+        }
+    }
+
+    #[test]
     fn delete_arguments_are_exact_and_nonrecursive() {
         let id = "legacy/żółć with space";
         for manager in [Manager::Pass("test-store".into()), Manager::Gopass] {
             let cmd = manager.delete_command(id);
             let args = cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect::<Vec<_>>();
-            assert_eq!(args, ["rm", "-f", "--", id]);
+            if matches!(manager, Manager::Gopass) {
+                assert_eq!(args, ["--nosync", "rm", "-f", "--", id]);
+                assert!(cmd.get_envs().any(|(key,value)|key=="GIT_ALLOW_PROTOCOL" && value.is_some_and(|v|v.is_empty())));
+            } else {assert_eq!(args, ["rm", "-f", "--", id]);}
         }
     }
 
@@ -197,7 +226,7 @@ mod tests {
         let pass = Manager::Pass("test-store".into());
         let args = |cmd: Command| cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect::<Vec<_>>();
         assert_eq!(args(pass.insert_command(id, false)), ["insert", "-m", "--", id]);
-        assert_eq!(args(Manager::Gopass.insert_command(id, true)), ["insert", "-f", "--", id]);
+        assert_eq!(args(Manager::Gopass.insert_command(id, true)), ["--nosync", "insert", "-f", "--", id]);
     }
 
     #[test]

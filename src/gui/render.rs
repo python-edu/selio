@@ -62,6 +62,50 @@ pub(super) fn text_row_at(buf: &mut [u32], w: usize,h: usize,font: &ScaledFont, 
     let clip = 0..w.saturating_sub((20.0 * font.scale).round() as usize);
     row_clipped(buf,w,h,font,x as isize,baseline,s,normal,ranges,prefix,size,clip);
 }
+// Smaller than the 16px data rows; keep keyboard labels distinct from actions.
+pub(super) const FOOTER_SIZE: f32 = 12.5;
+pub(super) fn small_width(font: &ScaledFont, s: &str) -> usize {
+    text_width_at(font, s, FOOTER_SIZE)
+}
+pub(super) fn small_text(buf: &mut [u32], w: usize, h: usize, font: &ScaledFont,
+    x: usize, baseline: usize, s: &str, color: u32) {
+    text_row_at(buf,w,h,font,x,baseline,s,color,&[],0,FOOTER_SIZE);
+}
+pub(super) fn footer_rule(buf: &mut [u32], w: usize, h: usize, font: &ScaledFont) {
+    let top = h.saturating_sub((34.0 * font.scale).round() as usize);
+    if top < h { buf[top*w..(top+1)*w].fill(0x414449); }
+}
+pub(super) fn footer_positions(font: &ScaledFont, items: &[(String,String)]) -> Vec<std::ops::Range<usize>> {
+    let mut x = (20.0 * font.scale).round() as usize;
+    let gap = small_width(font, "  |  ");
+    items.iter().map(|(key,action)| {
+        let start = x;
+        let width = small_width(font,key) + small_width(font,action);
+        x += width + gap;
+        start..start+width
+    }).collect()
+}
+// Keep the quit hint visible even on narrow windows or beside a picker button.
+pub(super) fn with_quit_hint(mut items: Vec<(String,String)>, w: usize, font: &ScaledFont) -> Vec<(String,String)> {
+    items.push(("Ctrl+Q".into(), " quit".into()));
+    let right = w.saturating_sub((20.0 * font.scale).round() as usize);
+    if footer_positions(font,&items).last().is_some_and(|area| area.end > right) {
+        let quit = items.pop().unwrap();
+        items.insert(0, quit);
+    }
+    items
+}
+pub(super) fn footer_hints(buf: &mut [u32], w: usize, h: usize, font: &ScaledFont, items: &[(String,String)]) {
+    footer_rule(buf,w,h,font);
+    let baseline = h.saturating_sub((12.0 * font.scale).round() as usize);
+    let positions = footer_positions(font, items);
+    for (i, ((key, action), area)) in items.iter().zip(positions).enumerate() {
+        small_text(buf,w,h,font,area.start,baseline,key,0xefc36b);
+        small_text(buf,w,h,font,area.start+small_width(font,key),baseline,action,0xb0b4ba);
+        if i+1 < items.len() { small_text(buf,w,h,font,area.end,baseline,"  |  ",0x696d73); }
+    }
+}
+
 pub(super) fn input_text(buf: &mut [u32], w: usize, h: usize, font: &ScaledFont, x: isize, baseline: usize, s: &str, clip: std::ops::Range<usize>) {
     row_clipped(buf,w,h,font,x,baseline,s,0xf0f0f0,&[],0,16.0,clip);
 }

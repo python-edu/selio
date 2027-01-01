@@ -3,11 +3,16 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 pub(super) fn label(date: Option<selio::file_search::DownloadDate>) -> String {
     let Some(date) = date else { return "—".into(); };
-    let Some((year, month, day, hour, minute)) = local_parts(date.time) else { return "—".into(); };
+    let Some((year, month, day, hour, minute, _)) = local_parts(date.time) else { return "—".into(); };
     format!("{year:04}-{month:02}-{day:02} {hour:02}:{minute:02}{}", if date.created { "*" } else { "" })
 }
 
-type Parts = (i32, i32, i32, i32, i32);
+pub(super) fn timestamp_seconds(time: SystemTime) -> String {
+    let Some((year,month,day,hour,minute,second))=local_parts(time) else {return "—".into();};
+    format!("{year:04}-{month:02}-{day:02} {hour:02}:{minute:02}:{second:02}")
+}
+
+type Parts = (i32, i32, i32, i32, i32, i32);
 
 #[cfg(unix)]
 fn local_parts(time: SystemTime) -> Option<Parts> {
@@ -22,7 +27,7 @@ fn local_parts(time: SystemTime) -> Option<Parts> {
         if libc::localtime_r(&stamp, out.as_mut_ptr()).is_null() { return None; }
         out.assume_init()
     };
-    Some((tm.tm_year.checked_add(1900)?, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min))
+    Some((tm.tm_year.checked_add(1900)?, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec))
 }
 
 #[cfg(windows)]
@@ -55,7 +60,7 @@ fn local_parts(time: SystemTime) -> Option<Parts> {
         if FileTimeToSystemTime(&file, &mut utc) == 0 ||
             SystemTimeToTzSpecificLocalTimeEx(std::ptr::null(), &utc, &mut local) == 0 { return None; }
     }
-    Some((local.year.into(), local.month.into(), local.day.into(), local.hour.into(), local.minute.into()))
+    Some((local.year.into(), local.month.into(), local.day.into(), local.hour.into(), local.minute.into(), local.second.into()))
 }
 
 #[cfg(not(any(unix, windows)))]
@@ -70,6 +75,8 @@ mod tests {
         let date = selio::file_search::DownloadDate { time, created: false };
         let text = label(Some(date));
         assert_eq!(text.len(), 16);
+        assert_eq!(timestamp_seconds(time).len(),19);
+        assert!(timestamp_seconds(time).starts_with(&text));
         assert_eq!(&text[4..5], "-");
         assert_eq!(&text[7..8], "-");
         assert_eq!(&text[10..11], " ");

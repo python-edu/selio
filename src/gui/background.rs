@@ -4,7 +4,7 @@ use std::io;
 use std::time::{Duration, Instant};
 use winit::event_loop::{ActiveEventLoop, ControlFlow};
 
-pub(super) type PasswordList = ListJob<(Vec<String>, selio::pass::Manager)>;
+pub(super) type PasswordList = ListJob<(Vec<String>, selio::pass::Manager, bool)>;
 pub(super) type ApplicationList = ListJob<Vec<selio::applications::Application>>;
 pub(super) type WindowList = ListJob<Vec<selio::windows::Target>>;
 
@@ -22,7 +22,7 @@ impl<T> Drop for ListJob<T> {
 
 impl Picker {
     pub(super) fn busy(&self) -> bool {
-        if self.updater.as_ref().is_some_and(super::updater::Updater::busy) { return true; }
+        if self.sync.setting_busy() || self.updater.as_ref().is_some_and(super::updater::Updater::busy) { return true; }
         #[cfg(feature = "password-edit")]
         if self.field.as_ref().is_some_and(super::field::Field::busy) { return true; }
         #[cfg(feature = "password-edit")]
@@ -32,6 +32,18 @@ impl Picker {
 
     pub(super) fn poll_background(&mut self, el: &ActiveEventLoop) {
         self.poll_update(el);
+        if self.daily_pull.as_mut().is_some_and(|child| !matches!(child.try_wait(),Ok(None))) {
+            self.daily_pull=None;
+            if self.page == super::Page::Passwords {
+                // A transfer may have changed the store during enumeration.
+                // Keep the existing list searchable while reloading it.
+                self.password_refresh_pending = true;
+                if self.error == "Automatic download in progress; passwords can still be copied" {
+                    self.error.clear();
+                }
+                if let Some(w)=&self.window {w.request_redraw();}
+            }
+        }
         #[cfg(feature = "password-edit")]
         self.poll_field();
         #[cfg(feature = "password-edit")]
@@ -93,17 +105,28 @@ impl Picker {
                 Err(TryRecvError::Empty) => {},
                 result => {
                     self.password_list = None;
+                    let selected = self.cached.get(self.selected).cloned();
                     match result {
-                        Ok(Ok((entries, manager))) => { self.entries = entries; self.manager = Some(manager);
+                        Ok(Ok((entries, manager, initialized))) => { self.sync.set_provider(&manager,entries.len()); self.entries = entries; self.manager = Some(manager);
                             #[cfg(feature = "password-edit")]
-                            if self.page == super::Page::Manage { self.management.paths = std::mem::take(&mut self.entries); self.manage_refresh(); } }
+                            if self.page == super::Page::Manage { self.management.paths = std::mem::take(&mut self.entries); self.manage_refresh(); }
+                            if !initialized {self.error="Cannot verify Gopass manual-sync defaults; check Settings / Manager".into();}
+                        }
                         Ok(Err(e)) => self.error = crate::diagnostic::message("Password list failed", &e),
                         Err(_) => self.error = "Password list worker stopped".into(),
                     }
                     self.refresh();
+                    if let Some(index) = selected.and_then(|name| self.cached.iter().position(|v|v==&name)) {
+                        self.selected = index;
+                        self.adjust();
+                    }
                     if let Some(w) = &self.window { w.request_redraw(); }
                 }
             }
+        }
+        if self.page == super::Page::Passwords && self.password_list.is_none()
+            && std::mem::take(&mut self.password_refresh_pending) {
+            self.start_password_list();
         }
         if let Some(child) = &mut self.copy_result {
             match child.try_wait() {
@@ -130,8 +153,11 @@ impl Picker {
                 if let Some(w) = &self.window { w.request_redraw(); }
             }
         }
-        el.set_control_flow(if self.busy() || self.copy_result.is_some() {
+        self.poll_sync();
+        el.set_control_flow(if self.busy() || self.copy_result.is_some() || self.daily_pull.is_some() {
             ControlFlow::WaitUntil(Instant::now() + Duration::from_millis(50))
+        } else if super::password_tabs_visible(self.page) {
+            self.sync.deadline().map(ControlFlow::WaitUntil).unwrap_or(ControlFlow::Wait)
         } else {
             ControlFlow::Wait
         });

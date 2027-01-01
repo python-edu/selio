@@ -8,7 +8,7 @@ Shared Rust core with separate platform adapters and UI frontends. Keep domain l
 UI / CLI
     -> application controller
         -> search / configuration / integration engine
-        -> password provider / file provider
+        -> password provider / password repository Git service / file provider
             -> platform adapters / external tools
 ```
 
@@ -17,7 +17,8 @@ UI / CLI
 - Search: pure functions, ranking and sorting, no I/O.
 - Configuration: typed schema, defaults, validation, comment-preserving edits.
 - Integrations: explicit executable and argument arrays; cancellation and error handling.
-- Password provider: list identifiers, copy/read, capability-gated mutations and synchronization. Desktop Pass/Gopass adapters; Android backend to be selected after a compatibility and security spike.
+- Password provider: list identifiers, copy/read, and capability-gated mutations. Pass and Gopass are two interchangeable desktop adapters, not a closed list. Additional compatible managers may be supported without changing the GUI or repository synchronization. Android backend to be selected after a compatibility and security spike.
+- Password repository Git service: operate on the exact configured repository, independently of its provider. Read status without fetching objects; explicit pull/push only. Reuse Git identity, upstream and SSH configuration. Native Git commit history is the sole required history of changes; no separate transfer or connection audit log.
 - Files: platform-aware access, bounded traversal and cancellation.
 - UI: shared interaction semantics, desktop keyboard/mouse and mobile touch.
 
@@ -51,7 +52,7 @@ File result metadata is stored in row order alongside the displayed labels. Both
 
 ## Optional password management
 
-Build with `cargo build --release --features password-edit` to enable the separate Manage passwords menu. The default build retains search and copy only. Management reads and saves one selected field under `group/subject/field`. The root TOML array `password_fields` supplies the suggested names and order. Other path depths remain available in ordinary search. A feature-gated deletion confirmation captures the selected identifier and manager. A background worker validates exact existence, calls the backend non-recursive removal, verifies absence and refreshes the list without changing the query. No values are read. Input is blocked during the submitted deletion; failures refresh or invalidate the cached list.
+Build with `cargo build --release --features password-edit` to enable Manage passwords editing. The default build retains search and copy only and always renders the management tab disabled. In the full build, switching tabs reuses the loaded identifiers and manager, restores a bookmark of the browse query and selected identity, and refreshes the filtered rows from the management paths. Direct editing reuses the field dialog and its existing overwrite/validation rules. Management reads and saves one selected field under `group/subject/field`. The root TOML array `password_fields` supplies the suggested names and order. Other path depths remain available in ordinary search. A feature-gated deletion confirmation captures the selected identifier and manager. A background worker validates exact existence, calls the backend non-recursive removal, verifies absence and refreshes the list without changing the query. No values are read. Input is blocked during the submitted deletion; failures refresh or invalidate the cached list.
 
 Field rows preserve configured order with existing fields first, followed by dimmed missing fields. Unconfigured existing fields follow configured existing fields alphabetically. Filtering does not reorder field rows.
 
@@ -59,7 +60,7 @@ Field rows preserve configured order with existing fields first, followed by dim
 
 `pass/edit.rs` uses private pipes for UTF-8 output from show and input to insert. Pass uses multiline stdin even for single lines. Gopass receives piped input without its external-editor option. Only confirmed replacements use force. Selio removes one LF or CRLF record terminator on single-line reads and rejects additional lines. Notes retain the full backend output. Writes send the exact input bytes with no added newline. Provider stderr and write stdout are discarded.
 
-Before inserting, Selio checks for a newly occupied path or re-reads the original for comparison. The check and backend write are separate operations. Avoid concurrent writers. Backend configuration, synchronization and clipboard history remain outside Selio's control. Dropping editor strings does not guarantee memory erasure. Explicit copies/cuts of a selected field or generator input go through the private-pipe secret clipboard owner and use its existing 45-second expiry. Cutting removes the selection only after a successful copy; errors contain no field values.
+Before inserting, Selio checks for a newly occupied path or re-reads the original for comparison. The check and backend write are separate operations. Avoid concurrent writers. Provider configuration and system clipboard history currently remain outside Selio's control. Before enabling explicit transfer workflows, each writable provider adapter must ensure edits cannot trigger implicit network synchronization. Dropping editor strings does not guarantee memory erasure. Explicit copies/cuts of a selected field or generator input go through the private-pipe secret clipboard owner and use its existing 45-second expiry. Cutting removes the selection only after a successful copy; errors contain no field values.
 
 The optional generator core uses the already locked `getrandom` dependency for OS randomness, unbiased index sampling and a Fisher–Yates shuffle. The two-row GUI with graphical checkboxes and a shortcut hint holds temporary options separately from the field editor. Generation replaces only the in-memory editor value; the existing confirmed save path is unchanged.
 
@@ -108,7 +109,8 @@ The published Rust Common workspace separates independently usable crates: match
 The `rust-common-search` crate is pinned to v0.1.2 alongside matching and
 filesystem. Files uses the Files preset and Passwords the Selector preset;
 `src/search.rs` applies the shared optional TOML settings and handles empty
-queries consistently. GUI data-row highlights use the compiled shared query.
+queries consistently. Passwords applies Terms after loading the shared settings,
+so a global fuzzy mode cannot change identifier filtering. GUI data-row highlights use the compiled shared query.
 Other control lists still use the legacy literal matcher. The CLI uses the
 shared corpus and pages through all matches.
 
@@ -265,3 +267,53 @@ The installed launcher's optional Alt+O registration follows the stored
 clipboard mode using a low-frequency thread timer and remains independent
 of the four existing shortcuts. Linux portal and caller stdout protocols
 are unchanged.
+
+
+### Password provider and Git repository contract (next milestone)
+
+The configured backend is a replaceable implementation, not a permanent
+selection of Gopass. A provider adapter supplies its exact store/repository
+root(s), entry listing, secret copy/read and optional local mutations. It
+declares supported operations, including whether local-only mutation can be
+enforced. Unsupported capabilities remain disabled. Auto selection chooses
+among supported adapters; explicit selection is always available. New
+adapters require compatibility and security tests; arbitrary executables
+must not be treated as compatible merely because they have similar names.
+
+The Git service does not depend on the command name of a password manager.
+For a Git-backed encrypted store, use the existing Git branch, upstream and
+identity. A successful add/edit/delete should produce a normal Git commit
+with the user's configured author, timestamp and a meaningful operation
+description; preserve a provider-created local commit rather than duplicate
+it. If Selio must commit, stage only verified encrypted store changes, never
+secrets, unrelated working-tree changes or plaintext files. Do not silently
+amend, rewrite or manufacture empty commits. Git history, not a connection
+or transfer log, is the requested record of who changed what and when.
+Author identity is metadata, not proof of authenticated identity.
+
+The Git service uses the active provider’s exact store root; it does not
+maintain an independent synchronization path. Password Settings selects the
+existing store through the provider adapter and configures the daily pull;
+Git upstream and identity are inherited, not duplicated. Repository shows
+audit information separately from Sync transfer controls.
+
+The disposable password-check.toml holds one comparison and one daily
+attempt marker. Missing, invalid or incomplete attempt metadata permits a
+new daily attempt. The helper claims the day under an OS file lock before
+network access. Password enumeration runs independently; an open list
+refreshes after the helper exits. The lock also guards local Selio mutations
+against concurrent transfers in another Selio process. It does not guard
+external tools.
+
+Scheduled transfers are silent, while explicit Check now, Pull and confirmed
+Push may invoke the existing SSH askpass helper. Fetch uses an isolated
+local ref. Pull applies only clean fast-forwards; Push is full-build only and
+binds confirmation to the local HEAD, branch and repository/upstream key.
+It revalidates the target, checks the remote history, and uses an explicit
+non-forcing single-ref push. No automatic staging, commits, merge, or push.
+The provider retains responsibility for local commits. Changes in local HEAD
+refresh the cached comparison without a new server request.
+
+Additional Gopass mounts, HTTPS remotes, and automatic conflict resolution
+are not supported by this service. Validate actual provider behavior with
+disposable stores and separate readers/writers on Linux and Windows.

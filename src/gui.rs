@@ -18,6 +18,9 @@ mod pick;
 mod pick_clipboard;
 mod file_tabs;
 mod download_date;
+mod sync;
+mod ssh_askpass;
+pub(crate) use ssh_askpass::open as open_ssh_askpass;
 #[cfg(feature = "password-edit")]
 mod management;
 #[cfg(feature = "password-edit")]
@@ -34,7 +37,7 @@ const WINDOW_COLUMNS_HEIGHT: usize = 26;
 const FILE_SCOPE_HEIGHT: usize = 26;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Page { Menu, Files, Drives, Passwords, Applications, Windows, Settings(SettingsPage), #[cfg(feature = "password-edit")] Manage }
+enum Page { Menu, Files, Drives, Passwords, Sync, Repository, PasswordSettings, SyncSetup, Applications, Windows, Settings(SettingsPage), #[cfg(feature = "password-edit")] Manage }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum SettingsPage {
@@ -59,8 +62,13 @@ impl SettingsPage {
 struct Picker {
     pick: Option<pick::State>,
     updater: Option<updater::Updater>,
+    sync: sync::State,
+    daily_pull: Option<std::process::Child>,
+    password_refresh_pending: bool,
     #[cfg(feature = "password-edit")]
     management: management::Browser,
+    #[cfg(feature = "password-edit")]
+    password_bookmark: Option<management::Bookmark>,
     #[cfg(feature = "password-edit")]
     field: Option<field::Field>,
     #[cfg(feature = "password-edit")]
@@ -117,6 +125,11 @@ fn direct_escape_quits(direct_mode: bool, page: Page, temporary: bool) -> bool {
     direct_mode && matches!(page, Page::Files | Page::Passwords | Page::Applications | Page::Windows) && !temporary
 }
 
+// Only the password browse list clears its search before leaving.
+fn password_search_active(page: Page, query: &str) -> bool {
+    page == Page::Passwords && !query.is_empty()
+}
+
 fn quit_shortcut(key: &Key, modifiers: ModifiersState, escape_quits: bool) -> bool {
     shortcuts::ctrl(key, modifiers, "q")
         || (escape_quits && modifiers.is_empty() && *key == Key::Named(NamedKey::Escape))
@@ -147,6 +160,7 @@ impl Picker {
     fn query_prompt(page: Page) -> &'static str {
         match page {
             Page::Settings(SettingsPage::ManualEditor) => "Command: ",
+            Page::SyncSetup => "Value: ",
             Page::Settings(SettingsPage::AddExclusion) => "Name: ",
             _ => "Search: ",
         }
@@ -160,7 +174,7 @@ impl Picker {
     }
 
     fn query_pointer(&mut self, action: Pointer) -> bool {
-        if self.help || self.copy_result.is_some() { return false; }
+        if self.help || self.copy_result.is_some() || matches!(self.page,Page::Sync|Page::Repository) { return false; }
         let Some(window) = &self.window else { return false; };
         let font = render::ScaledFont { font: &self.font, scale: (window.scale_factor()*self.gui_scale) as f32 };
         let shift = self.file_scope_height();
@@ -200,20 +214,34 @@ impl Picker {
 
     fn load(&mut self) { self.load_passwords(Page::Passwords); }
     fn load_passwords(&mut self, page: Page) {
+        self.sync = Default::default();
+        #[cfg(feature = "password-edit")]
+        { self.password_bookmark = None; }
         self.reset_page(page);
         self.manager = None;
         if page == Page::Passwords {
-            self.search_settings = selio::config::search_settings(selio::search::Profile::Selector).ok();
+            self.search_settings = selio::config::password_search_settings().ok();
         }
+        self.password_refresh_pending=false;
+        self.start_password_list();
+        self.refresh();
+    }
+
+    // Local listing never waits for Git or the network. The same worker
+    // can refresh the existing list after a startup transfer finishes.
+    fn start_password_list(&mut self) {
         let (sender, receiver) = std::sync::mpsc::channel();
         let cancelled = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let token = cancelled.clone();
         let worker = std::thread::spawn(move || {
-            let result = selio::pass::Manager::selected().and_then(|manager| Ok((manager.entries_until(&|| token.load(std::sync::atomic::Ordering::Relaxed))?, manager)));
+            let result = selio::pass::Manager::selected().and_then(|manager| {
+                let initialized=manager.initialize_password_defaults().is_ok();
+                let entries=manager.entries_until(&|| token.load(std::sync::atomic::Ordering::Relaxed))?;
+                Ok((entries,manager,initialized))
+            });
             let _ = sender.send(result);
         });
         self.password_list = Some(ListJob { receiver, cancelled, worker: Some(worker) });
-        self.refresh();
     }
     fn load_applications(&mut self) {
         self.reset_page(Page::Applications);
@@ -270,7 +298,10 @@ impl Picker {
         self.refresh();
     }
     fn file_scope_height(&self) -> usize {
-        if self.page == Page::Files { FILE_SCOPE_HEIGHT } else { 0 }
+        if matches!(self.page, Page::Files | Page::SyncSetup | Page::PasswordSettings) || (self.page == Page::Passwords && self.sync.configured()) { return FILE_SCOPE_HEIGHT; }
+        #[cfg(feature = "password-edit")]
+        if self.page == Page::Manage { return FILE_SCOPE_HEIGHT; }
+        0
     }
 
     fn set_file_source(&mut self, tab: file_tabs::Tab) {
@@ -467,7 +498,7 @@ impl Picker {
                 self.cached = rows.into_iter().map(|(_,s)| s.clone()).collect();
                 return;
             }
-            if self.page != Page::Menu { rows.sort_by(|a,b| {
+            if !matches!(self.page,Page::Menu|Page::PasswordSettings) { rows.sort_by(|a,b| {
                 let restore = |s: &str| self.page == Page::Settings(SettingsPage::Root) && s == "Restore all defaults";
                 restore(a.1).cmp(&restore(b.1)).then_with(|| a.0.cmp(&b.0)).then_with(|| selio::natural_cmp(a.1,b.1))
             }); }
@@ -483,10 +514,12 @@ impl Picker {
         if self.selected >= self.offset + self.visible() { self.offset = self.selected + 1 - self.visible(); }
     }
     fn menu(&mut self) {
+        self.sync = Default::default();
         if self.page == Page::Files {
             self.file_tabs.suspend(self.query.as_str());
         }
         self.password_list = None;
+        self.password_refresh_pending = false;
         self.search = None;
         self.search_busy = false; self.count = 0;
         self.file_rows.clear(); self.file_dates.clear();
@@ -590,6 +623,8 @@ impl Picker {
     fn activate(&mut self, el: &ActiveEventLoop) {
         if self.page == Page::Files && self.pick.is_some() { self.confirm_pick(el, false); return; }
         if matches!(self.page, Page::Settings(_)) { self.activate_settings(); return; }
+        if matches!(self.page, Page::PasswordSettings | Page::SyncSetup) { self.activate_password_setting(); return; }
+        if matches!(self.page,Page::Sync|Page::Repository) {return;}
         #[cfg(feature = "password-edit")]
         if self.page == Page::Manage {
             let entry = self.cached.get(self.selected).cloned();
@@ -642,8 +677,6 @@ impl Picker {
             return;
         }
         if self.page != Page::Passwords {
-            #[cfg(feature = "password-edit")]
-            if entry == "Manage passwords" { self.management = Default::default(); self.load_passwords(Page::Manage); return; }
             if entry == "Files" { self.resume_files(None); }
             else if entry == "Applications" { self.load_applications(); }
             else if entry == "Running apps" { self.load_windows(); }
@@ -718,6 +751,10 @@ impl ApplicationHandler for Picker {
             }
         }
         if self.help && matches!(&event, WindowEvent::MouseInput { .. } | WindowEvent::MouseWheel { .. } | WindowEvent::CursorMoved { .. }) { return; }
+        // A confirmed provider/Git configuration write is short and must
+        // finish before the user switches stores or closes the process.
+        if self.sync.manual_transfer_busy() && matches!(&event,WindowEvent::CloseRequested) {return;}
+        if self.sync.setting_busy() && matches!(&event,WindowEvent::CloseRequested | WindowEvent::KeyboardInput{..} | WindowEvent::MouseInput{..} | WindowEvent::MouseWheel{..}) {return;}
         if let Some(dialog) = &self.updater {
             match &event {
                 WindowEvent::CloseRequested if dialog.busy() => { self.close_update(); if let Some(w) = &self.window { w.request_redraw(); } return; },
@@ -742,6 +779,23 @@ impl ApplicationHandler for Picker {
             let temporary = self.help || self.copy_result.is_some() || self.application_launch.is_some();
             #[cfg(feature = "password-edit")]
             let temporary = temporary || self.field.is_some() || self.deletion.is_some();
+            // Holding Escape must not clear the query and then close the
+            // window through a repeated key event.
+            if !temporary && self.page == Page::Passwords && self.focused
+                && event.state == ElementState::Pressed
+                && shortcuts::plain(event, self.modifiers, NamedKey::Escape)
+            {
+                if event.repeat { return; }
+                if password_search_active(self.page, &self.query) {
+                    self.query.clear();
+                    self.selected = 0;
+                    self.offset = 0;
+                    self.error.clear();
+                    self.refresh();
+                    if let Some(w) = &self.window { w.request_redraw(); }
+                    return;
+                }
+            }
             // A marked file set is cancelled before a direct picker exits.
             // Temporary views (especially Locations) keep their own Escape.
             if !temporary && self.page == Page::Files && self.focused
@@ -756,6 +810,7 @@ impl ApplicationHandler for Picker {
             if self.focused && event.state == ElementState::Pressed
                 && quit_shortcut(&event.logical_key, self.modifiers, direct_escape_quits(self.direct_mode, self.page, temporary))
             {
+                if self.sync.manual_transfer_busy() {return;}
                 #[cfg(feature = "password-edit")]
                 if self.field.as_ref().is_some_and(field::Field::saving) { return; }
                 #[cfg(feature = "password-edit")]
@@ -845,6 +900,22 @@ impl ApplicationHandler for Picker {
             WindowEvent::ModifiersChanged(m)=>self.modifiers=m.state(),
             WindowEvent::KeyboardInput{event,is_synthetic,..} if event.state==ElementState::Pressed=>{
                 if !self.focused || is_synthetic || self.modifiers.super_key() { return; }
+                if self.page==Page::Sync && self.sync.confirming_push() {
+                    if !event.repeat && self.modifiers.is_empty() {
+                        match event.logical_key {
+                            Key::Named(NamedKey::Enter)=>self.confirm_push(),
+                            Key::Named(NamedKey::Escape)=>self.cancel_push(),
+                            _=>{}
+                        }
+                    }
+                    if let Some(w)=&self.window {w.request_redraw();}
+                    return;
+                }
+                if self.page==Page::Sync && !event.repeat && shortcuts::ctrl(&event.logical_key,self.modifiers,"p") {
+                    self.prepare_push();
+                    if let Some(w)=&self.window {w.request_redraw();}
+                    return;
+                }
                 if self.page == Page::Files
                     && (self.modifiers.is_empty() || self.modifiers == ModifiersState::SHIFT)
                     && event.logical_key == Key::Named(NamedKey::Tab) {
@@ -881,6 +952,19 @@ impl ApplicationHandler for Picker {
                     } else { false };
                     if handled { if let Some(w) = &self.window { w.request_redraw(); } return; }
                 }
+                if self.page==Page::PasswordSettings && self.modifiers.is_empty()
+                    && matches!(event.logical_key,Key::Named(NamedKey::ArrowLeft|NamedKey::ArrowRight)) {
+                    if !event.repeat {self.cycle_settings_group(event.logical_key==Key::Named(NamedKey::ArrowRight));}
+                    if let Some(w)=&self.window {w.request_redraw();}
+                    return;
+                }
+                if password_tabs_visible(self.page)
+                    && (self.modifiers.is_empty() || self.modifiers == ModifiersState::SHIFT)
+                    && event.logical_key == Key::Named(NamedKey::Tab) {
+                    if !event.repeat { self.cycle_password_tab(self.modifiers.shift_key()); }
+                    if let Some(w) = &self.window { w.request_redraw(); }
+                    return;
+                }
                 if matches!(self.page, Page::Applications | Page::Windows)
                     && shortcuts::plain(&event,self.modifiers,NamedKey::Tab) {
                     if !event.repeat { self.switch_app_page(); }
@@ -900,6 +984,27 @@ impl ApplicationHandler for Picker {
                         self.editor_completion = None;
                         self.error.clear();
                     }
+                }
+                if matches!(self.page,Page::Sync|Page::Repository) {
+                    use sync::AuditAction;
+                    if self.modifiers.is_empty() {
+                        match event.logical_key {
+                            Key::Named(NamedKey::Enter) if self.page==Page::Repository && !event.repeat => self.sync_action(AuditAction::Check),
+                            Key::Named(NamedKey::Enter) if self.page==Page::Sync && !event.repeat => self.manual_pull(),
+                            Key::Named(NamedKey::ArrowLeft) if self.page==Page::Repository => self.sync.switch_view(false),
+                            Key::Named(NamedKey::ArrowRight) if self.page==Page::Repository => self.sync.switch_view(true),
+                            Key::Named(NamedKey::Escape) => self.close_sync(),
+                            Key::Named(NamedKey::ArrowUp) => self.sync.scroll=self.sync.scroll.saturating_sub(1),
+                            Key::Named(NamedKey::ArrowDown) => self.sync.scroll=self.sync.scroll.saturating_add(1),
+                            Key::Named(NamedKey::PageUp) => self.sync.scroll=self.sync.scroll.saturating_sub(8),
+                            Key::Named(NamedKey::PageDown) => self.sync.scroll=self.sync.scroll.saturating_add(8),
+                            Key::Named(NamedKey::Home) => self.sync.scroll=0,
+                            Key::Named(NamedKey::End) => self.sync.scroll=usize::MAX,
+                            _ => {}
+                        }
+                    }
+                    if let Some(w)=&self.window {w.request_redraw();}
+                    return;
                 }
                 match self.query.key(&event, self.modifiers, Input::Query, false) {
                     Ok(Effect::Ignored) => {}
@@ -948,6 +1053,10 @@ impl ApplicationHandler for Picker {
                             }
                             #[cfg(feature = "password-edit")]
                             Action::DeletePassword => self.request_delete(),
+                            #[cfg(feature = "password-edit")]
+                            Action::EditPassword => self.edit_selected_password(),
+                            #[cfg(feature = "password-edit")]
+                            Action::NewPassword => self.begin_password_management(),
                             _ => {}
                         }
                     }
@@ -957,6 +1066,7 @@ impl ApplicationHandler for Picker {
                 if !self.modifiers.is_empty() { return; }
                 match event.logical_key {
                     Key::Named(NamedKey::Escape)=>{
+                        if matches!(self.page, Page::Sync | Page::Repository | Page::PasswordSettings | Page::SyncSetup) { self.close_sync(); if let Some(w)=&self.window {w.request_redraw();} return; }
                         #[cfg(feature = "password-edit")]
                         if self.page == Page::Manage { self.manage_back(); if let Some(w)=&self.window {w.request_redraw();} return; }
 
@@ -987,7 +1097,7 @@ impl ApplicationHandler for Picker {
                     if let Some(w) = &self.window {
                         let size = w.inner_size();
                         let font = render::ScaledFont { font: &self.font, scale: (w.scale_factor()*self.gui_scale) as f32 };
-                        if delete::hint_hit(size.width as usize,size.height as usize,&font,self.mouse,&self.delete_hint_label()) {
+                        if self.password_delete_hit(size.width as usize,size.height as usize,&font,self.mouse) {
                             self.request_delete();
                             if let Some(w) = &self.window { w.request_redraw(); }
                             return;
@@ -999,6 +1109,41 @@ impl ApplicationHandler for Picker {
                 }
                 let scale = self.window.as_ref().map_or(1.0, |w| w.scale_factor() * self.gui_scale);
 
+                if !self.help && password_tabs_visible(self.page) {
+                    if let Some(w) = &self.window {
+                        let font = render::ScaledFont { font: &self.font, scale: scale as f32 };
+                        let (x, y) = self.mouse;
+                        let boundary = header_hint_x(w.inner_size().width as usize, scale, render::text_width(&font, self.help_hint()));
+                        if y >= 0.0 && y < (46.0 * scale).round() {
+                            if let Some((tab,_,_)) = password_tab_positions(&font).into_iter().find(|(_,start,width)|
+                                x >= *start as f64 && x < (*start+*width).min(boundary) as f64) {
+                                self.select_password_tab(tab);
+                                if let Some(w)=&self.window { w.request_redraw(); }
+                                return;
+                            }
+                        }
+                    }
+                }
+                if self.page==Page::PasswordSettings && self.mouse.1 >= (48.0*scale).round() && self.mouse.1 < (76.0*scale).round() {
+                    let group=self.window.as_ref().and_then(|_| {
+                        let font=render::ScaledFont{font:&self.font,scale:scale as f32};
+                        sync::settings_tab_positions(&font).into_iter().find(|(_,x,width)| self.mouse.0>=*x as f64 && self.mouse.0<(*x+*width) as f64).map(|(g,_,_)|g)
+                    });
+                    if let Some(group)=group {self.select_settings_group(group);}
+                    if let Some(w)=&self.window {w.request_redraw();}
+                    return;
+                }
+                if self.page==Page::Sync {return;}
+                if self.page == Page::Repository {
+                    let action = self.window.as_ref().and_then(|w| {
+                        if self.mouse.1 < (54.0*scale).round() || self.mouse.1 >= (82.0*scale).round() { return None; }
+                        let font = render::ScaledFont {font:&self.font,scale:scale as f32};
+                        sync::audit_buttons(&font).into_iter().find(|(_,range)| self.mouse.0 >= range.start as f64 && self.mouse.0 < range.end.min(w.inner_size().width as usize) as f64).map(|(action,_)|action)
+                    });
+                    if let Some(action) = action {self.sync_action(action);}
+                    if let Some(w)=&self.window {w.request_redraw();}
+                    return;
+                }
                 if !self.help && matches!(self.page, Page::Applications | Page::Windows) {
                     if let Some(w) = &self.window {
                         let font = render::ScaledFont { font: &self.font, scale: scale as f32 };
@@ -1062,9 +1207,19 @@ impl ApplicationHandler for Picker {
                     if row<self.visible() && row+self.offset<self.cached.len(){
                         let index = row+self.offset;
                         if self.page == Page::Files && self.pick.is_some() { self.pick_click(index); }
-                        else { self.selected=index; self.activate(el); }
+                        else {
+                            self.selected=index;
+                            // Never copy a secret merely by clicking a row,
+                            // including a click that restores window focus.
+                            if self.page != Page::Passwords { self.activate(el); }
+                        }
                     }
                 }
+            },
+            WindowEvent::MouseWheel{delta,..} if matches!(self.page,Page::Sync|Page::Repository) => {
+                let scale = self.window.as_ref().map_or(1.0, |w|w.scale_factor()*self.gui_scale);
+                let y = match delta {MouseScrollDelta::LineDelta(_,y)=>y as f64,MouseScrollDelta::PixelDelta(p)=>p.y/(27.0*scale).max(1.0)};
+                if y>0.0 {self.sync.scroll=self.sync.scroll.saturating_sub(y.ceil() as usize);} else {self.sync.scroll=self.sync.scroll.saturating_add((-y).ceil() as usize);}
             },
             WindowEvent::MouseWheel{delta,..}=>{if self.help {return;} if let Some(pick) = &mut self.pick { pick.end_range(); pick.list_focused = self.page == Page::Files; } let y=match delta{MouseScrollDelta::LineDelta(_,y)=>y as f64,MouseScrollDelta::PixelDelta(p)=>p.y/(26.0 * self.window.as_ref().map_or(1.0, |w| w.scale_factor() * self.gui_scale)).round().max(1.0)};if y>0.0{self.selected=self.selected.saturating_sub(y.ceil() as usize);}else{self.selected=self.selected.saturating_add((-y).ceil() as usize);}},
             _=>{}
@@ -1078,6 +1233,72 @@ fn numeric_window_index(query: &str, len: usize) -> Option<Option<usize>> {
     let query = query.trim();
     if query.is_empty() || !query.bytes().all(|b| b.is_ascii_digit()) { return None; }
     Some(query.parse::<usize>().ok().and_then(|n| n.checked_sub(1)).filter(|&i| i < len))
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum PasswordTab { Browse, Manage, Sync, Repository, Settings }
+impl PasswordTab {
+    const ALL: [Self; 5] = [Self::Browse, Self::Manage, Self::Sync, Self::Repository, Self::Settings];
+    fn label(self) -> &'static str { match self { Self::Browse => "Passwords", Self::Manage => "Manage passwords", Self::Sync => "Sync", Self::Repository => "Repository", Self::Settings => "Settings" } }
+    fn enabled(self) -> bool { self != Self::Manage || cfg!(feature = "password-edit") }
+    fn active(page: Page) -> Option<Self> {
+        match page {
+            Page::Passwords => Some(Self::Browse),
+            #[cfg(feature = "password-edit")]
+            Page::Manage => Some(Self::Manage),
+            Page::Sync => Some(Self::Sync),
+            Page::Repository=>Some(Self::Repository),
+            Page::PasswordSettings|Page::SyncSetup=>Some(Self::Settings),
+            _ => None,
+        }
+    }
+}
+fn password_tabs_visible(page: Page) -> bool { PasswordTab::active(page).is_some() }
+fn password_tab_positions(font: &render::ScaledFont) -> Vec<(PasswordTab,usize,usize)> {
+    let mut left = (20.0 * font.scale).round() as usize;
+    PasswordTab::ALL.into_iter().map(|tab| {
+        let width = render::text_width_at(font,tab.label(),16.0);
+        let row = (tab,left,width);
+        left += width + (20.0*font.scale).round() as usize;
+        row
+    }).collect()
+}
+impl Picker {
+    fn select_password_tab(&mut self, tab: PasswordTab) {
+        if !tab.enabled() || self.sync.confirming_push() || self.password_list.is_some() || self.sync.manual_transfer_busy() || self.sync.setting_busy() || PasswordTab::active(self.page)==Some(tab) { return; }
+        if self.daily_pull.is_some() {
+            self.error = "Automatic download in progress; passwords can still be copied".into();
+            return;
+        }
+        let target = match tab {
+            PasswordTab::Sync=>Some(Page::Sync),
+            PasswordTab::Repository=>Some(Page::Repository),
+            PasswordTab::Settings=>Some(Page::PasswordSettings),
+            _=>None,
+        };
+        if let Some(page)=target {self.open_password_subpage(page);return;}
+        if self.page==Page::SyncSetup {self.close_sync();}
+        if matches!(self.page,Page::Sync|Page::Repository|Page::PasswordSettings){self.close_sync();}
+        match tab {
+            PasswordTab::Browse=>{
+                #[cfg(feature="password-edit")]
+                if self.page==Page::Manage {self.return_to_passwords();}
+            }
+            PasswordTab::Manage=>{
+                #[cfg(feature="password-edit")]
+                if self.page==Page::Passwords {self.begin_password_management();}
+            }
+            _=>{}
+        }
+    }
+    fn cycle_password_tab(&mut self, reverse: bool) {
+        let Some(active) = PasswordTab::active(self.page) else { return; };
+        let idx = PasswordTab::ALL.iter().position(|tab| *tab==active).unwrap_or(0);
+        for step in 1..PasswordTab::ALL.len() {
+            let next = PasswordTab::ALL[(idx + if reverse { PasswordTab::ALL.len()-step } else { step }) % PasswordTab::ALL.len()];
+            if next.enabled() { self.select_password_tab(next); return; }
+        }
+    }
 }
 
 fn app_tab_positions(font: &render::ScaledFont) -> (usize,usize) {
@@ -1107,7 +1328,7 @@ fn scope_header_bounds(width: usize, scale: f64) -> (std::ops::Range<usize>, std
 }
 
 fn menu_entries() -> Vec<String> {
-    vec!["Passwords".into(), "Files".into(), "Applications".into(), "Running apps".into(), #[cfg(feature = "password-edit")] "Manage passwords".into(), "Set".into()]
+    vec!["Passwords".into(), "Files".into(), "Applications".into(), "Running apps".into(), "Set".into()]
 }
 pub fn open(passwords:bool, files:Option<PathBuf>)->io::Result<()> {
     open_impl(passwords, files, None, None, None).map(|_| ())
@@ -1138,10 +1359,31 @@ pub fn open_pick_clipboard() -> io::Result<()> {
     open_impl(false, Some(selio::files::home()?), None, None, Some(pick)).map(|_| ())
 }
 
-fn open_impl(passwords:bool, files:Option<PathBuf>, update_result: Option<(&str, &str)>, apps: Option<Page>, pick: Option<pick::State>)->io::Result<Option<Vec<PathBuf>>> {
+fn load_font() -> io::Result<Font> {
     let paths=["/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf","/usr/share/fonts/TTF/DejaVuSans.ttf","/usr/share/fonts/dejavu-sans-fonts/DejaVuSans.ttf","C:/Windows/Fonts/segoeui.ttf"];
     let bytes=std::env::var_os("SELIO_FONT").and_then(|p|std::fs::read(p).ok()).or_else(||paths.iter().find_map(|p|std::fs::read(p).ok())).ok_or_else(||io::Error::other("Set SELIO_FONT to a local TrueType font"))?;
-    let font=Font::from_bytes(bytes,FontSettings::default()).map_err(io::Error::other)?;
+    Font::from_bytes(bytes,FontSettings::default()).map_err(io::Error::other)
+}
+
+pub fn daily_password_pull()->io::Result<()> {sync::daily_pull()}
+
+fn spawn_daily_pull()->Option<std::process::Child> {
+    if !selio::config::password_check_settings().ok()?.0 || !sync::daily_worker_needed() {return None;}
+    let mut command=std::process::Command::new(std::env::current_exe().ok()?);
+    command.arg("--daily-password-pull").stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        // A short-lived task survives closing the UI; no background service.
+        unsafe {command.pre_exec(|| {if libc::setsid()==-1 {Err(io::Error::last_os_error())}else{Ok(())}});}
+    }
+    #[cfg(windows)]
+    {use std::os::windows::process::CommandExt;command.creation_flags(0x08000000);}
+    command.spawn().ok()
+}
+
+fn open_impl(passwords:bool, files:Option<PathBuf>, update_result: Option<(&str, &str)>, apps: Option<Page>, pick: Option<pick::State>)->io::Result<Option<Vec<PathBuf>>> {
+    let font=load_font()?;
     let gui_scale = selio::config::gui_scale().unwrap_or_else(|e| {
         crate::diagnostic::record("Invalid GUI scale configuration", Some(e.kind()));
         selio::config::default_gui_scale()
@@ -1153,7 +1395,8 @@ fn open_impl(passwords:bool, files:Option<PathBuf>, update_result: Option<(&str,
             (shortcuts::Bindings::default(), true)
         }
     };
-    let mut picker=Picker{pick,updater:None,gui_scale,shortcuts,shortcut_warning,help_offset:0,#[cfg(feature = "password-edit")] management:Default::default(),#[cfg(feature = "password-edit")] field:None,#[cfg(feature = "password-edit")] deletion:None,window:None,surface:None,font,fatal_error:None,manager:None,password_list:None,application_list:None,application_launch:None,applications:Vec::new(),application_rows:Vec::new(),window_list:None,windows:Vec::new(),window_rows:Vec::new(),window_discovery_error:None,default_editor:"System default".into(),copy_result:None,entries:menu_entries(),query:TextEdit::default(),selected:0,offset:0,mouse:(0.0,0.0),error:String::new(),page:Page::Menu,direct_mode:passwords || files.is_some() || apps.is_some(),editors:Default::default(),editor_completion:None,file_root:None,file_tabs:Default::default(),network_list:None,modifiers:ModifiersState::empty(),focused:false,help:false,search:None,search_settings:None,compiled_search:None,generation:0,search_busy:false,count:0,cached:Vec::new(),file_rows:Vec::new(),file_dates:Vec::new()};
+    let daily_pull=if update_result.is_none(){spawn_daily_pull()}else{None};
+    let mut picker=Picker{pick,updater:None,sync:Default::default(),daily_pull,password_refresh_pending:false,gui_scale,shortcuts,shortcut_warning,help_offset:0,#[cfg(feature = "password-edit")] management:Default::default(),#[cfg(feature = "password-edit")] password_bookmark:None,#[cfg(feature = "password-edit")] field:None,#[cfg(feature = "password-edit")] deletion:None,window:None,surface:None,font,fatal_error:None,manager:None,password_list:None,application_list:None,application_launch:None,applications:Vec::new(),application_rows:Vec::new(),window_list:None,windows:Vec::new(),window_rows:Vec::new(),window_discovery_error:None,default_editor:"System default".into(),copy_result:None,entries:menu_entries(),query:TextEdit::default(),selected:0,offset:0,mouse:(0.0,0.0),error:String::new(),page:Page::Menu,direct_mode:passwords || files.is_some() || apps.is_some(),editors:Default::default(),editor_completion:None,file_root:None,file_tabs:Default::default(),network_list:None,modifiers:ModifiersState::empty(),focused:false,help:false,search:None,search_settings:None,compiled_search:None,generation:0,search_busy:false,count:0,cached:Vec::new(),file_rows:Vec::new(),file_dates:Vec::new()};
     picker.refresh();
     if passwords {picker.load();}
     match apps { Some(Page::Applications) => picker.load_applications(), Some(Page::Windows) => picker.load_windows(), _ => {} }
@@ -1193,6 +1436,13 @@ mod tests {
         assert!(quit_shortcut(&q, ModifiersState::CONTROL, direct_escape_quits(true, Page::Drives, false)));
     }
     #[test]
+    fn password_search_escape_is_contextual() {
+        assert!(password_search_active(Page::Passwords, "test"));
+        assert!(!password_search_active(Page::Passwords, ""));
+        assert!(!password_search_active(Page::Files, "test"));
+        assert!(!password_search_active(Page::Sync, "test"));
+    }
+    #[test]
     fn escape_quits_only_direct_invocation_and_ctrl_q_quits_both() {
         let esc = Key::Named(NamedKey::Escape);
         let q = Key::Character("q".into());
@@ -1217,7 +1467,7 @@ mod tests {
     }
     #[test]
     fn main_menu_order() {
-        assert_eq!(menu_entries(), vec!["Passwords", "Files", "Applications", "Running apps", #[cfg(feature = "password-edit")] "Manage passwords", "Set"]);
+        assert_eq!(menu_entries(), vec!["Passwords", "Files", "Applications", "Running apps", "Set"]);
     }
     #[test]
     fn settings_navigation() {
