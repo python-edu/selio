@@ -440,6 +440,13 @@ Gopass storage, test both auto flags enabled/disabled and verify blocked
 writes when a flag cannot be read; after disabling both, edits may commit
 locally but must not advance the remote ref. Test both supported OSes and
 Pass as a regression check. Do not test with production password entries.
+For a disposable main Git-backed store, test add/edit/delete with a configured
+Git identity and verify one local commit per operation, including when a
+provider stages but does not commit the encrypted file. The central ref must
+remain unchanged until manual Push. Test a missing Git identity, dirty tree,
+unrelated pending path and failed commit: no automatic recovery of unrelated
+files, no false success message. Verify the non-Git and read-only variants
+remain usable without creating a repository.
 
 Press Enter in both Repository views while idle, during store discovery,
 during an automatic audit and during a manual check. Confirm the request

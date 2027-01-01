@@ -4,6 +4,8 @@ use std::{fs, io, path::{Path, PathBuf}, process::Command};
 #[cfg(feature = "password-edit")]
 mod edit;
 #[cfg(feature = "password-edit")]
+pub use edit::commit_error_message;
+#[cfg(feature = "password-edit")]
 pub fn valid_field_component(name: &str) -> bool {
     !name.is_empty() && name.trim() == name && !name.starts_with('.')
         && !name.ends_with('.') && !name.chars().any(|c| c.is_control() || "/\\:*?\"<>|".contains(c))
@@ -198,6 +200,14 @@ impl Manager {
     /// Discover the exact active provider's root without listing or decrypting
     /// any additional secrets. A Git service must not guess from another store.
     pub fn repository_root(&self) -> io::Result<PathBuf> {
+        let root = self.store_root()?;
+        if !root.is_dir() || !root.join(".git").exists() {
+            return Err(io::Error::other("Password store is not a Git repository"));
+        }
+        Ok(root)
+    }
+
+    fn store_root(&self) -> io::Result<PathBuf> {
         let root = match self {
             Self::Pass(root) => {
                 if root.is_absolute() { root.clone() } else { std::env::current_dir()?.join(root) }
@@ -212,9 +222,6 @@ impl Manager {
         };
         // Preserve the normal OS path for external Git (not the Windows
         // canonical extended-length prefix). The Git worker validates it.
-        if !root.is_dir() || !root.join(".git").exists() {
-            return Err(io::Error::other("Password store is not a Git repository"));
-        }
         Ok(root)
     }
     pub fn entries(&self) -> io::Result<Vec<String>> {

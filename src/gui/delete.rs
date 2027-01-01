@@ -132,7 +132,7 @@ impl Picker {
                         Ok(entries) => (None, Ok(entries)),
                         Err(e) if e.to_string()==super::sync::STORE_BUSY => (Some(super::sync::STORE_BUSY), manager.entries()),
                         Err(e) if e.to_string()==selio::pass::MANUAL_SYNC_REQUIRED => (Some(selio::pass::MANUAL_SYNC_REQUIRED), manager.entries()),
-                        Err(_) => (Some("Delete failed or could not be verified. Check the store"), manager.entries()),
+                        Err(e) => (Some(selio::pass::commit_error_message(&e).unwrap_or("Delete failed or could not be verified. Check the store")), manager.entries()),
                     }
                 });
                 self.deletion = Some(Deletion::Running { id, job });

@@ -249,6 +249,11 @@ impl Picker {
                 Ok(Err(e)) if e.to_string()==selio::pass::MANUAL_SYNC_REQUIRED => {
                     self.error=selio::pass::MANUAL_SYNC_REQUIRED.into();
                 }
+                Ok(Err(e)) if selio::pass::commit_error_message(&e).is_some() => {
+                    let count=if self.page==super::Page::Passwords {self.entries.len()}else{self.management.paths.len()};
+                    self.sync.local_store_changed(count);
+                    self.error=selio::pass::commit_error_message(&e).unwrap_or_default().into();
+                }
                 _ => self.error = "Save failed. Check the store before retrying".into(),
             },
             _ => {}

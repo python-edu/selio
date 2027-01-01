@@ -2,6 +2,10 @@
 
 ## 0.3.2
 
+- Verify local password commits after edits in the full build; reject unsafe
+  pending changes and recover only the exact encrypted entry when the provider
+  fails to commit it. No implicit remote upload.
+
 - Clarify SSH authentication prompts and add an eye/F2 visibility toggle,
   remasking on focus loss; respect the configured OpenSSH executable.
 - Show Windows Start Menu applications before slow packaged discovery finishes;

@@ -426,7 +426,14 @@ and enables/disables automatic pull. The old password_auto_check setting is
 retained as the enable flag; the previous configurable interval is ignored.
 Manager options follow the selected provider. Full installation initializes
 native Gopass autosync/autopush to false once and verifies the settings.
-Gopass operations use --nosync; local commits remain enabled. The read-only
+Gopass operations use --nosync; local commits remain enabled. In the full
+build, each changed entry in the main Git-backed store must have a verified
+local commit. Selio checks Git identity and the clean working tree before
+writing; if the provider leaves only the intended encrypted entry pending,
+Selio commits that exact file. A provider commit is not duplicated. Unrelated
+pending files, conflicts or an unverifiable commit are reported, not silently
+committed. No automatic push occurs. Plain non-Git stores are not initialized
+by Selio. The read-only
 build does not edit native Gopass settings. Existing Git remote and branch
 configuration are read, not edited by Selio.
 
