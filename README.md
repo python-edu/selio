@@ -110,7 +110,10 @@ or Wayland specifically. On a minimal installation GIO must be present
 to launch Applications (other modes do not require it).
 
 Windows discovers user and common Start Menu Programs `.lnk` files
-and invokes the exact shortcut via the Windows shell. In addition, the
+and invokes the exact shortcut via the Windows shell. The local shortcuts and
+enabled Terminal execution alias become searchable and usable as soon as
+they are enumerated; slower packaged-app discovery continues in the worker.
+The footer shows when further results are arriving. In addition, the
 Windows packaged-app catalogue combines Get-StartApps and the Shell
 AppsFolder enumeration using registered AppUserModelIDs. Terminal additionally
 uses its installed package manifest and enabled per-user wt.exe execution alias
@@ -401,7 +404,12 @@ Renames count as a deletion and an addition; repeated edits count once.
 Enter (Yes) confirms; Escape (No) cancels. A fresh server fetch must still
 match the confirmed comparison before an upload can start. If the server
 has changed, review the new status and confirm again. SSH uses the existing
-agent/key or prompts when necessary. Only already committed changes on the
+agent/key or prompts when necessary. Selio uses Git's configured OpenSSH
+executable (GIT_SSH_COMMAND, core.sshCommand, GIT_SSH, or ssh in that order)
+instead of replacing it with another client. For custom SSH options use
+the user's SSH config; shell commands/wrappers and arguments in these Git
+settings are not supported. Native Windows askpass depends on the installed
+OpenSSH version. Only already committed changes on the
 configured branch are sent. The read-only build cannot upload.
 
 Repository Overview shows the selected password manager, local store, entry
@@ -465,8 +473,12 @@ Selio editing/deletion and network transfers from racing across windows.
 Local edits refresh comparison counts without contacting the server or
 changing the last server-check date. External Git/provider processes are
 not governed by Selio's lock. Native SSH trusted host checks remain
-strict; automated authentication is silent; explicit checks or downloads may
-use the existing masked SSH askpass prompt. Do not rely on this as a network
+strict; automated authentication is silent; explicit checks, downloads and
+confirmed uploads may open Selio's SSH askpass. It identifies standard SSH
+key-passphrase and server-password prompts, retains the original sanitized
+SSH question, and starts masked. Click the eye or press F2 to show/hide the
+response; losing window focus masks it again. Git author name and email are
+not SSH credentials. Do not rely on this as a network
 sandbox for external Git filters, tools or other processes.
 
 All list footers use the same compact renderer: yellow shortcut, grey

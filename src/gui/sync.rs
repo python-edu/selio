@@ -69,6 +69,7 @@ pub(super) struct State {
     discovery_pull: bool,
     manual_pull_queued: bool,
     manual_lifetime: Option<tempfile::NamedTempFile>,
+    prompt_center: Option<(i32,i32)>,
     manual_queued: bool,
     manager: Option<selio::pass::Manager>,
     entry_count: Option<usize>,
@@ -132,22 +133,67 @@ fn ssh_trace(stderr: &str) -> SshTrace {
     };
     SshTrace {endpoint,reason}
 }
-// Authentication mode is selected only by an explicit Repository action.
-fn ssh_command(verbose: bool, manual: bool) -> String {
-    format!("ssh{} -o BatchMode={} -o StrictHostKeyChecking=yes -o ConnectTimeout=5 -o ServerAliveInterval=5 -o ServerAliveCountMax=1 -o NumberOfPasswordPrompts=1",
-        if verbose {" -v"}else{""},if manual {"no"}else{"yes"})
+// Preserve the configured OpenSSH executable (including Windows' native
+// ssh-agent). Git normally chooses GIT_SSH_COMMAND, core.sshCommand, GIT_SSH,
+// then ssh. Keep Selio's policy options separate from user shell syntax.
+const SSH_CONFIG_ERROR:&str="Unsupported SSH command — configure an OpenSSH executable; put options in SSH config";
+fn ssh_executable(value:&str, shell_command:bool)->Option<String> {
+    let value=value.trim();
+    if value.is_empty() || value.chars().any(char::is_control) {return None;}
+    // An executable-only path is supported, including quoted paths containing
+    // spaces. Do not execute shell fragments, wrappers or custom arguments:
+    // they could bypass the explicit/manual authentication policy.
+    let parsed=if shell_command {
+        let parts=shlex::split(value)?;
+        if parts.len()!=1 {return None;}
+        parts.into_iter().next()?
+    } else {value.to_owned()};
+    let name=parsed.rsplit(['/', '\\']).next()?;
+    if !name.eq_ignore_ascii_case("ssh") && !name.eq_ignore_ascii_case("ssh.exe") {return None;}
+    // Git for Windows interprets GIT_SSH_COMMAND using its POSIX shell.
+    // Forward slashes also work for the native Windows executable.
+    #[cfg(windows)]
+    let parsed=parsed.replace('\\',"/");
+    Some(parsed)
 }
-fn git_run(root: &Path, args: &[&str], trace: Option<&mut SshTrace>, prompt: Option<&Path>) -> io::Result<String> {
+fn configured_ssh(root:&Path)->io::Result<String> {
+    let (value,shell_command)=if let Some(value)=std::env::var_os("GIT_SSH_COMMAND") {
+        (value.into_string().map_err(|_|failure(SSH_CONFIG_ERROR))?,true)
+    } else if let Ok(value)=git(root,&["config","--get","core.sshCommand"]) {
+        (single_value(value).ok_or_else(||failure(SSH_CONFIG_ERROR))?,true)
+    } else if let Some(value)=std::env::var_os("GIT_SSH") {
+        (value.into_string().map_err(|_|failure(SSH_CONFIG_ERROR))?,false)
+    } else {("ssh".into(),false)};
+    ssh_executable(&value,shell_command).ok_or_else(||failure(SSH_CONFIG_ERROR))
+}
+// Authentication mode is selected only by an explicit Repository action.
+fn ssh_command(executable:&str, verbose: bool, manual: bool) -> io::Result<String> {
+    let executable=shlex::try_quote(executable).map_err(|_|failure(SSH_CONFIG_ERROR))?;
+    Ok(format!("{executable}{} -o BatchMode={} -o StrictHostKeyChecking=yes -o ConnectTimeout=5 -o ServerAliveInterval=5 -o ServerAliveCountMax=1 -o NumberOfPasswordPrompts=1",
+        if verbose {" -v"}else{""},if manual {"no"}else{"yes"}))
+}
+fn git_run(root: &Path, args: &[&str], mut trace: Option<&mut SshTrace>, prompt: Option<&Path>) -> io::Result<String> {
     let mut output = tempfile::tempfile()?;
     let mut stderr = tempfile::tempfile()?;
     let verbose = trace.is_some();
+    // Only network operations resolve configured SSH. Local git config reads
+    // must not recurse, or add another Git process to every local audit call.
+    let executable=if verbose {
+        match configured_ssh(root) {
+            Ok(executable)=>executable,
+            Err(error)=>{
+                if let Some(trace)=trace.as_deref_mut(){trace.reason=Some(SSH_CONFIG_ERROR);}
+                return Err(error);
+            }
+        }
+    } else {"ssh".into()};
     let hooks=tempfile::tempdir()?;
     let hooks_config=format!("core.hooksPath={}",hooks.path().display());
     let mut cmd = Command::new("git");
     cmd.arg("-C").arg(root).args(["-c", "core.fsmonitor=false", "-c", &hooks_config, "-c", "maintenance.auto=false", "-c", "protocol.allow=never", "-c", "protocol.ssh.allow=always"])
         .args(args).env("GIT_OPTIONAL_LOCKS", "0").env("GIT_TERMINAL_PROMPT","0")
         // Local and scheduled checks cannot launch an askpass dialog.
-        .env("GIT_SSH_COMMAND",ssh_command(verbose,prompt.is_some()))
+        .env("GIT_SSH_COMMAND",ssh_command(&executable,verbose,prompt.is_some())?)
         .env_remove("GIT_ASKPASS").env_remove("SSH_ASKPASS").env_remove("SELIO_ASKPASS_GUARD").env_remove("SELIO_ASKPASS_DEADLINE").env_remove("SSH_ASKPASS_PROMPT")
         .env("SSH_ASKPASS_REQUIRE","never")
         .env("GIT_SSH_VARIANT", "ssh").env("GIT_ALLOW_PROTOCOL", "ssh").env("GIT_NO_LAZY_FETCH","1")
@@ -1033,11 +1079,17 @@ impl State {
         let manager = self.manager.clone();
         self.job_force=force;
         let operation=if self.job_push {Operation::Push}else if self.job_pull {Operation::Pull}else if check_server && force {Operation::Check}else{Operation::Cached};
-        // An empty temporary file is only a liveness token, never a secret.
+        // The temporary file is a liveness token with optional window coordinates, never a secret.
         // Dropping the State on exit or changing stores invalidates the prompt.
         self.manual_lifetime=if force {
             match tempfile::NamedTempFile::new() {
-                Ok(guard)=>Some(guard),
+                Ok(mut guard)=>{
+                    if let Some((x,y))=self.prompt_center {
+                        use std::io::Write;
+                        let _=write!(guard,"{x} {y}");
+                    }
+                    Some(guard)
+                },
                 Err(_)=>{
                     self.audit=Some(Audit {error:Some("Cannot start manual authentication".into()),..Default::default()});
                     self.checked=Some(SystemTime::now());
@@ -1220,6 +1272,14 @@ impl Picker {
         } else {self.query.set(current);self.refresh();}
     }
 
+    fn capture_prompt_center(&mut self) {
+        self.sync.prompt_center=self.window.as_ref().and_then(|window| {
+            let origin=window.outer_position().ok()?;
+            let size=window.outer_size();
+            Some((origin.x.saturating_add((size.width/2) as i32),origin.y.saturating_add((size.height/2) as i32)))
+        });
+    }
+
     pub(super) fn sync_action(&mut self, action: AuditAction) {
         match action {
             AuditAction::Overview | AuditAction::Details => {
@@ -1227,6 +1287,7 @@ impl Picker {
                 self.sync.scroll=0;
             }
             AuditAction::Check => {
+                self.capture_prompt_center();
                 self.error.clear();
                 self.sync.scroll=0;
                 if let Err(message)=self.sync.request_manual_check(self.manager.clone()) {
@@ -1245,6 +1306,7 @@ impl Picker {
         self.error.clear();
     }
     pub(super) fn confirm_push(&mut self) {
+        self.capture_prompt_center();
         if self.sync.confirming_push() && !self.sync.checking() && self.sync.root.is_some() {
             self.sync.job_push=true;
             self.sync.start(true,true);
@@ -1252,6 +1314,7 @@ impl Picker {
     }
 
     pub(super) fn manual_pull(&mut self) {
+        self.capture_prompt_center();
         self.error.clear();
         if let Err(message)=self.sync.request_manual_pull(self.manager.clone()) {self.error=message.into();}
     }
@@ -1325,8 +1388,8 @@ mod tests {
     }
     #[test]
     fn only_manual_ssh_allows_prompts_and_host_checks_are_strict() {
-        let auto=ssh_command(true,false);
-        let manual=ssh_command(true,true);
+        let auto=ssh_command("ssh",true,false).unwrap();
+        let manual=ssh_command("ssh",true,true).unwrap();
         assert!(auto.contains("BatchMode=yes") && !auto.contains("BatchMode=no"));
         assert!(manual.contains("BatchMode=no"));
         assert!(auto.contains("StrictHostKeyChecking=yes") && manual.contains("StrictHostKeyChecking=yes"));
@@ -1336,6 +1399,19 @@ mod tests {
         let snapshot=parse_snapshot("key = \"root\"\nattempt = 100\nauth_required = true\n","root");
         assert!(snapshot.auth_required && snapshot.server.is_none());
         assert!(!parse_snapshot("key = \"different\"\nattempt = 100\nauth_required = true\n","root").auth_required);
+    }
+    #[test]
+    fn ssh_client_path_is_preserved_and_shell_fragments_are_rejected() {
+        for path in ["ssh","C:/Windows/System32/OpenSSH/ssh.exe","'C:/Program Files/OpenSSH/ssh.exe'"] {
+            let client=ssh_executable(path,true).unwrap();
+            let command=ssh_command(&client,true,false).unwrap();
+            let args=shlex::split(&command).unwrap();
+            assert_eq!(args[0],client);
+            assert!(args.contains(&"BatchMode=yes".into()));
+        }
+        for command in ["plink","ssh -o BatchMode=no","ssh; other","ssh && other","ssh\nother",""] {
+            assert!(ssh_executable(command,true).is_none());
+        }
     }
     #[test]
     fn ssh_diagnostics_are_sanitized() {

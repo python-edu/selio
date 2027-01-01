@@ -5,7 +5,11 @@ use std::time::{Duration, Instant};
 use winit::event_loop::{ActiveEventLoop, ControlFlow};
 
 pub(super) type PasswordList = ListJob<(Vec<String>, selio::pass::Manager, bool)>;
-pub(super) type ApplicationList = ListJob<Vec<selio::applications::Application>>;
+pub(super) type ApplicationList = ListJob<ApplicationBatch>;
+pub(super) struct ApplicationBatch {
+    pub(super) apps: Vec<selio::applications::Application>,
+    pub(super) complete: bool,
+}
 pub(super) type WindowList = ListJob<Vec<selio::windows::Target>>;
 
 pub(super) struct ListJob<T> {
@@ -61,17 +65,35 @@ impl Picker {
         }
         if let Some(receiver) = &self.application_list {
             use std::sync::mpsc::TryRecvError;
-            match receiver.receiver.try_recv() {
+            // Do not defer the local catalogue until PowerShell finishes.
+            // Keep the selected launch target stable as the sorted list grows.
+            let result=receiver.receiver.try_recv();
+            match result {
                 Err(TryRecvError::Empty) => {},
-                result => {
-                    self.application_list = None;
-                    match result {
-                        Ok(Ok(apps)) => self.applications = apps,
-                        Ok(Err(e)) => self.error = crate::diagnostic::message("Application discovery failed", &e),
-                        Err(_) => self.error = "Application discovery stopped".into(),
-                    }
+                Ok(Ok(batch)) => {
+                    if batch.complete {self.application_list=None;}
+                    let selected=self.application_rows.get(self.selected)
+                        .and_then(|&i|self.applications.get(i)).cloned();
+                    self.applications=batch.apps;
                     self.refresh();
-                    if let Some(w) = &self.window { w.request_redraw(); }
+                    if let Some(index)=selected.as_ref().and_then(|app| {
+                        self.application_rows.iter().position(|&i|self.applications[i].same_identity(app))
+                            // The preliminary Terminal alias can be replaced by
+                            // the registered packaged Terminal in the final list.
+                            .or_else(|| if app.name=="Terminal" {
+                                self.application_rows.iter().position(|&i|self.applications[i].name=="Terminal")
+                            } else {None})
+                    }) {self.selected=index;}
+                    self.adjust();
+                    if let Some(w)=&self.window {w.request_redraw();}
+                }
+                result => {
+                    self.application_list=None;
+                    self.error=match result {
+                        Ok(Err(e))=>crate::diagnostic::message("Application discovery failed",&e),
+                        _=>"Application discovery stopped".into(),
+                    };
+                    if let Some(w)=&self.window {w.request_redraw();}
                 }
             }
         }

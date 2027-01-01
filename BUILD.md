@@ -177,6 +177,11 @@ program (do not launch arbitrary or untrusted desktop files); verify
 the picker stays open with an error. Reopen after adding/removing entries.
 Windows: verify user and common Start Menu shortcuts, nested groups,
 duplicate names, and a broken disposable .lnk. Packaged Windows apps (including Terminal) are discovered by Get-StartApps; verify a packaged entry launches, and that ordinary shortcuts still work.
+On Windows, time Alt+A from launch to usable local list and then to the
+complete catalogue. While "Finding more..." is shown, search and launch a
+classic shortcut, switch tabs, or press Escape. Verify query and selected
+app survive the final snapshot. Test Terminal alias/package activation and
+reopen after adding or removing a shortcut.
 Run both locked
 test suites and installer tests; retain existing Files/Passwords checks.
 
@@ -453,13 +458,23 @@ Check now should complete without a prompt. Then use an encrypted test key
 without an unlocked agent, or password authentication on the test server.
 Confirm the scheduled check returns an authentication-needed status without
 opening the dialog. Press Enter in Repository and verify a masked prompt,
-successful submission, Esc cancellation, wrong password, parent closure,
-and timeout; confirm no credential is saved or exposed in audit output.
+distinct SSH key-passphrase and server-account-password labels (and the
+original sanitized SSH prompt), eye/F2 visibility toggle, remasking on loss
+of focus, successful submission, Esc cancellation, wrong password, parent
+closure and timeout. Use dummy secrets only for visibility tests; confirm
+no credential is saved or exposed in audit output.
 Repeat with a disconnected server and an untrusted host key; neither
 should request a password just because the server is unreachable or
 untrusted. Test on Debian X11, Wayland and Windows with the installed
-OpenSSH/Git combination. The manual check must not modify either Git ref
-or password files. No push/pull yet.
+OpenSSH/Git combination. On Windows test with
+core.sshCommand=C:/Windows/System32/OpenSSH/ssh.exe and an unlocked native
+SSH agent; also test a locked key and check whether that installed client
+supports askpass. Confirm no automatic prompt, and verify an unsupported
+custom command produces a clear error without falling back to a different
+client. Verify the prompt placement on X11/Windows; Wayland may ignore
+placement requests. The manual check must not modify the active branch or password files; the
+private check ref can be updated. Repeat authentication with manual Pull and
+confirmed Push on a disposable repository.
 
 
 Verify the last local commit name and date against Git using the system

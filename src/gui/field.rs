@@ -119,8 +119,7 @@ impl Field {
 
     fn toggle_eye(&mut self, mouse: (f64, f64), width: f64, scale: f64) -> bool {
         if self.password() && matches!(self.state, State::Editing)
-            && (20.0..56.0).contains(&((width - mouse.0) / scale))
-            && (50.0..84.0).contains(&(mouse.1 / scale))
+            && super::render::password_eye_hit(mouse,width,scale,67.0)
         { self.visible = !self.visible; self.value.stop_drag(); true } else { false }
     }
 
@@ -286,17 +285,7 @@ impl Field {
         let masked = self.password() && !self.visible;
         self.value.draw(buf,w,h,font,area,masked,focused && matches!(self.state, State::Editing));
         if self.password() {
-            // Draw the eye in logical coordinates, independent of font coverage.
-            for y in px(50)..bottom {
-                for x in w-px(56)..w-px(20) {
-                    let dx = (w-x) as f32 / font.scale - 38.0;
-                    let dy = y as f32 / font.scale - 67.0;
-                    let edge = 7.0 * (1.0 - (dx / 12.0).powi(2));
-                    let ink = (dy.abs()-edge).abs() < 1.0 || dx*dx+dy*dy < 10.0
-                        || (!self.visible && (dx-dy).abs() < 1.2 && dx.abs() < 10.0);
-                    buf[y*w+x] = if ink { 0xd0d3d6 } else { bg };
-                }
-            }
+            super::render::password_eye(buf,w,h,font,67.0,self.visible,bg);
         }
     }
 }

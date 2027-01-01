@@ -37,6 +37,7 @@ fn footer_items(page: Page, count: usize, cached: usize, busy: bool, direct: boo
     let mut items = match page {
         Page::Files if busy => vec![count("results"),notice("Searching..."),tab()],
         Page::Files => vec![count("results"),tab(),enter("open")],
+        Page::Applications if busy && cached>0 => vec![count("apps"),notice("Finding more..."),tab(),enter("launch app")],
         Page::Applications if busy => vec![notice("Finding apps..."),tab()],
         Page::Applications => vec![count("apps"),tab(),enter("launch app")],
         Page::Windows if busy => vec![notice("Finding running apps..."),tab()],
@@ -761,6 +762,9 @@ mod tests {
         let menu = footer_items(Page::Menu,5,5,false,false,None);
         assert_eq!(menu, vec![key_hint("Enter","open"),key_hint("Esc","close")]);
         assert_eq!(footer_items(Page::Applications,5,5,false,false,None).last(), Some(&key_hint("Esc","back")));
+        let partial=footer_items(Page::Applications,5,5,true,true,None);
+        assert!(partial.contains(&key_hint("Enter","launch app")));
+        assert!(partial.contains(&notice("Finding more...")));
         assert!(footer_items(Page::Windows,12,12,false,true,None).contains(&key_hint("Enter","switch to app")));
         assert_eq!(footer_items(Page::Files,1500,1000,false,true,None)[0],notice("1500 results (1000 shown)"));
         #[cfg(feature = "password-edit")]

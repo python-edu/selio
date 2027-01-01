@@ -170,6 +170,9 @@ deferred; the provider returns an unavailable capability.
 
 The Windows Applications adapter supplements classic shortcuts through a
 fixed hidden Windows PowerShell Get-StartApps query in the discovery worker.
+A finished local shortcut/Terminal-alias snapshot is delivered before
+PowerShell starts, and the final snapshot replaces it while preserving the
+query and selected launch identity. The Linux adapter is unchanged.
 It accepts only validated package identities and activates the corresponding
 shell namespace target; query input is never executable. Running apps
 retains Page::Windows internally and selio windows as the CLI name.
@@ -306,7 +309,10 @@ against concurrent transfers in another Selio process. It does not guard
 external tools.
 
 Scheduled transfers are silent, while explicit Check now, Pull and confirmed
-Push may invoke the existing SSH askpass helper. Fetch uses an isolated
+Push may invoke the existing SSH askpass helper. It labels recognizable SSH
+key-passphrase and account-password prompts without guessing unknown prompt
+types. The shared eye renderer and F2 optionally reveal the existing secret
+buffer without copying it; loss of focus remasks it. Fetch uses an isolated
 local ref. Pull applies only clean fast-forwards; Push is full-build only and
 binds confirmation to the local HEAD, branch and repository/upstream key.
 It revalidates the target, checks the remote history, and uses an explicit
@@ -317,3 +323,10 @@ refresh the cached comparison without a new server request.
 Additional Gopass mounts, HTTPS remotes, and automatic conflict resolution
 are not supported by this service. Validate actual provider behavior with
 disposable stores and separate readers/writers on Linux and Windows.
+
+Password transfers resolve the configured OpenSSH executable only for network
+Git commands, respecting environment and repository Git configuration.
+Executable-only configuration is accepted; custom shell fragments/wrappers
+are rejected rather than bypassing batch mode or trusted-host checks.
+The askpass helper receives only its existing liveness token and optional
+parent window coordinates; window placement is compositor-dependent.

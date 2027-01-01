@@ -250,8 +250,11 @@ impl Picker {
         let cancelled = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let token = cancelled.clone();
         let worker = std::thread::spawn(move || {
-            let result = selio::applications::discover(&|| token.load(std::sync::atomic::Ordering::Relaxed));
-            let _ = sender.send(result);
+            let result = selio::applications::discover_progressive(
+                &|| token.load(std::sync::atomic::Ordering::Relaxed),
+                |apps| {let _=sender.send(Ok(background::ApplicationBatch{apps,complete:false}));},
+            );
+            let _=sender.send(result.map(|apps|background::ApplicationBatch{apps,complete:true}));
         });
         self.application_list = Some(ListJob { receiver, cancelled, worker: Some(worker) });
         self.refresh();

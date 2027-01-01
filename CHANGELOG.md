@@ -2,6 +2,11 @@
 
 ## 0.3.2
 
+- Clarify SSH authentication prompts and add an eye/F2 visibility toggle,
+  remasking on focus loss; respect the configured OpenSSH executable.
+- Show Windows Start Menu applications before slow packaged discovery finishes;
+  preserve search and selected application as results arrive.
+
 - Add a compact file picker with multi-selection, recent files, downloads
   sorted newest first and network shares; show modification dates.
 - Add opt-in Linux XDG FileChooser portal integration and Windows Alt+O

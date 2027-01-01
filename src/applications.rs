@@ -21,6 +21,11 @@ impl Application {
         Self { label: name.clone(), name, path, id, #[cfg(windows)] packaged: false, #[cfg(windows)] alias: false }
     }
 
+    /// Stable identity across incremental discovery, independent of sorted labels.
+    pub fn same_identity(&self, other:&Self) -> bool {
+        self.id == other.id && self.path == other.path
+    }
+
     /// The caller can wait in a worker; no command is constructed from user input.
     pub fn launch(&self) -> io::Result<()> {
         #[cfg(windows)]
@@ -116,7 +121,16 @@ fn paths(root: &Path, cancelled: &impl Fn() -> bool) -> Vec<PathBuf> {
 }
 
 pub fn discover(cancelled: &impl Fn() -> bool) -> io::Result<Vec<Application>> {
-    platform::discover(cancelled).map(finish)
+    discover_progressive(cancelled, |_| {})
+}
+
+/// Publish a local catalogue before slower platform enumeration completes.
+/// Snapshots are complete replacements, not appended result rows.
+pub fn discover_progressive(cancelled: &impl Fn() -> bool, mut publish: impl FnMut(Vec<Application>)) -> io::Result<Vec<Application>> {
+    #[cfg(windows)]
+    { platform::discover_progressive(cancelled, &mut |apps| publish(finish(apps))).map(finish) }
+    #[cfg(not(windows))]
+    { let _ = &mut publish; platform::discover(cancelled).map(finish) }
 }
 
 #[cfg(target_os = "linux")]
@@ -329,21 +343,37 @@ mod platform {
         apps
     }
 
-    pub(super) fn discover(cancelled: &impl Fn() -> bool) -> io::Result<Vec<Application>> {
+    pub(super) fn discover_progressive(cancelled: &impl Fn() -> bool, publish: &mut impl FnMut(Vec<Application>)) -> io::Result<Vec<Application>> {
         let roots: Vec<_> = ["APPDATA", "PROGRAMDATA"].into_iter().filter_map(env::var_os)
             .map(|p| PathBuf::from(p).join("Microsoft/Windows/Start Menu/Programs")).collect();
-        let mut apps = discover_in(&roots, cancelled);
+        let apps = discover_in(&roots, cancelled);
+        Ok(complete_catalogue(apps,cancelled,publish,||packaged_apps(cancelled),add_terminal_alias))
+    }
+
+    fn complete_catalogue(mut apps:Vec<Application>, cancelled:&impl Fn()->bool,
+        publish:&mut impl FnMut(Vec<Application>), packaged:impl FnOnce()->Vec<Application>,
+        add_alias:impl Fn(&mut Vec<Application>))->Vec<Application> {
+        if cancelled() {return apps;}
+        let mut local=apps.clone();
+        add_alias(&mut local);
+        // No PowerShell process or network operation is needed to search or
+        // launch Start Menu shortcuts and the Terminal execution alias.
+        publish(local);
         if !cancelled() {
-            apps.extend(packaged_apps(cancelled));
-            if !cancelled() && !apps.iter().any(|a| a.name.eq_ignore_ascii_case("Terminal")) {
-                if let Some(path) = terminal_alias() {
-                    let mut item = Application::new("Terminal".into(), path, "Windows Terminal execution alias".into());
-                    item.alias = true;
-                    apps.push(item);
-                }
+            apps.extend(packaged());
+            if !cancelled() {add_alias(&mut apps);}
+        }
+        apps
+    }
+
+    fn add_terminal_alias(apps:&mut Vec<Application>) {
+        if !apps.iter().any(|a| a.name.eq_ignore_ascii_case("Terminal")) {
+            if let Some(path) = terminal_alias() {
+                let mut item = Application::new("Terminal".into(), path, "Windows Terminal execution alias".into());
+                item.alias = true;
+                apps.push(item);
             }
         }
-        Ok(apps)
     }
 
     // Get-StartApps includes packaged applications without a .lnk file. Only
@@ -528,6 +558,28 @@ try {
         assert_eq!(encoded_command("A"), "QQA=");
         assert_eq!(encoded_command("AB"), "QQBCAA==");
         assert_eq!(encoded_command("ABC"), "QQBCAEMA");
+    }
+
+    #[cfg(test)]
+    #[test]
+    fn local_catalogue_is_published_before_slow_packaged_discovery() {
+        use std::cell::Cell;
+        let published=Cell::new(false);
+        let classic=Application::new("Editor".into(),"Editor.lnk".into(),"Editor.lnk".into());
+        let final_apps=complete_catalogue(vec![classic.clone()],&||false,
+            &mut |apps| {
+                assert_eq!(apps.len(),1);
+                assert!(apps[0].same_identity(&classic));
+                published.set(true);
+            }, || {
+                assert!(published.get());
+                parse_packaged("Microsoft.WindowsTerminal_8wekyb3d8bbwe!App\tTerminal")
+            }, |_| {});
+        assert_eq!(final_apps.len(),2);
+        assert!(final_apps[0].same_identity(&classic));
+        let stopped=Cell::new(false);
+        let _=complete_catalogue(vec![classic],&||stopped.get(),&mut |_|stopped.set(true),
+            ||panic!("cancelled discovery must not start PowerShell"), |_|{});
     }
 
     #[cfg(test)]

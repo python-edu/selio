@@ -106,6 +106,25 @@ pub(super) fn footer_hints(buf: &mut [u32], w: usize, h: usize, font: &ScaledFon
     }
 }
 
+// Shared password eye: the same hit area and icon at every DPI.
+pub(super) fn password_eye_hit(mouse:(f64,f64),width:f64,scale:f64,center_y:f64)->bool {
+    scale>0.0 && (20.0..56.0).contains(&((width-mouse.0)/scale))
+        && (center_y-17.0..center_y+17.0).contains(&(mouse.1/scale))
+}
+pub(super) fn password_eye(buf:&mut[u32],w:usize,h:usize,font:&ScaledFont,center_y:f32,visible:bool,bg:u32) {
+    let px=|n:f32|(n*font.scale).round() as usize;
+    for y in px(center_y-17.0).min(h)..px(center_y+17.0).min(h) {
+        for x in w.saturating_sub(px(56.0))..w.saturating_sub(px(20.0)) {
+            let dx=(w-x) as f32/font.scale-38.0;
+            let dy=y as f32/font.scale-center_y;
+            let edge=7.0*(1.0-(dx/12.0).powi(2));
+            let ink=(dy.abs()-edge).abs()<1.0 || dx*dx+dy*dy<10.0
+                || (!visible && (dx-dy).abs()<1.2 && dx.abs()<10.0);
+            buf[y*w+x]=if ink {0xd0d3d6}else{bg};
+        }
+    }
+}
+
 pub(super) fn input_text(buf: &mut [u32], w: usize, h: usize, font: &ScaledFont, x: isize, baseline: usize, s: &str, clip: std::ops::Range<usize>) {
     row_clipped(buf,w,h,font,x,baseline,s,0xf0f0f0,&[],0,16.0,clip);
 }
