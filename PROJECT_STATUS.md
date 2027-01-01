@@ -388,3 +388,18 @@ clean divergent store, including in the read-only build; daily Pull still
 only fast-forwards. Different edits to the same path are refused and
 unsuccessful merges are aborted. Native compilation and tests for the new
 Pull changes and the actual Windows divergent-store test remain pending.
+
+### 0.3.2 follow-up: confirmed Pull
+
+The user confirmed bidirectional Pull, Push and confirmations on Debian
+and Windows, including the earlier divergent-history test. Both variants'
+automated suites passed: 307 Rust tests on Debian and 306 on Windows
+(including launcher tests); full installation succeeded on both.
+The original compact Linux picker window type was restored after the i3
+tiling regression. The user confirmed readonly installation and Pull on both
+systems, with blocked Push and disabled Manage passwords; full installation
+was restored on Windows. The readonly variant retains Check now and Pull
+(manual confirmed and optional daily); it excludes password management and
+Push. The isolated publication fixture passed; actual native release packages
+and publication are still pending. Linux window switching still needs
+separate investigation.

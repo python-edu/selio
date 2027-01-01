@@ -1,6 +1,6 @@
 # Selio — release and updates
 
-Binary releases target x86-64 Linux (built on Debian 13) and x86-64 Windows (MSVC). Each has a readonly variant and a password-edit variant. Install the package for the correct platform and variant. The target machine needs the usual OS runtime libraries, a supported font and Pass/Gopass with working keys for password features. Rust, Cargo and Git are unnecessary for binary installation.
+Binary releases target x86-64 Linux (built on Debian 13) and x86-64 Windows (MSVC). Each has a readonly variant and a password-edit variant. Both support password search, copy, Check now, manual confirmed Pull and optional daily Pull, as well as all non-password features. The readonly variant excludes password addition, editing, deletion, generation and Push. Install the package for the correct platform and variant. The target machine needs the usual OS runtime libraries, a supported font and Pass/Gopass with working keys for password features. Rust and Cargo are unnecessary for binary installation. Git and a configured SSH client are needed for password repository synchronization.
 
 ## Optional Just shortcuts
 
@@ -83,20 +83,21 @@ It reads the version and commit from the bare repository's main, requires both p
 
 A failed publication can be retried using the same command; an existing version is reused only when its manifest and package checksums exactly match. Once publication succeeds the temporary upload directory for the release is removed. Do not overwrite an existing release; increment the version for changes. The server-side tag becomes visible on clients after `git fetch --tags`.
 
-Before publishing, check the packages and both variants locally as appropriate. For testing the updater preserve the already installed 0.2.0 build with Set / Update; package generation does not reinstall Selio. Release 0.3.0 then becomes available through that updater.
+Before publishing, check both package variants locally as appropriate. Package generation does not replace the installed application. To test upgrading to 0.3.2 after publication, keep or install a compatible earlier published version with Set / Update on a test installation.
 
 Automated shell fixture test (no networking or Rust compilation): `sh tests/publish-selio.sh`. Native build, packaging and actual Windows PowerShell/SCP behavior must be tested on the corresponding machines.
 
 ## 5. Manual install or update without building
 
-Download over SSH from the trusted mygit server. Verify its SSH host key on first connection. Checksums detect damaged or inconsistent transfers. They are authenticated here by the trusted SSH connection and server account; they are not independent digital signatures. Always close Selio before installing. Select the readonly filename to omit editing.
+Download over SSH from the trusted mygit server. Verify its SSH host key on first connection. Checksums detect damaged or inconsistent transfers. They are authenticated here by the trusted SSH connection and server account; they are not independent digital signatures. Always close Selio before installing. Select the readonly filename to omit password management and Push while retaining password updates via Pull.
 
 ### Linux, full variant
 
 ```sh
-mkdir -p ~/selio-download/v0.2.0 && cd ~/selio-download/v0.2.0
+version=0.3.2
+mkdir -p "$HOME/selio-download/v$version" && cd "$HOME/selio-download/v$version"
 name=selio-linux-x86_64-password-edit.tar.gz
-scp "mygit:selio/releases/v0.2.0/$name" mygit:selio/releases/v0.2.0/SHA256SUMS . &&
+scp "mygit:selio/releases/v$version/$name" "mygit:selio/releases/v$version/SHA256SUMS" . &&
 (grep -F "  $name" SHA256SUMS | sha256sum -c -)
 ```
 
@@ -113,10 +114,11 @@ The executable is installed at ~/.local/bin/selio. Configure Alt+P as described 
 ### Windows, full variant
 
 ```powershell
-New-Item -ItemType Directory -Force "$HOME\selio-download\v0.2.0" | Out-Null
-Set-Location "$HOME\selio-download\v0.2.0"
+$version = '0.3.2'
+New-Item -ItemType Directory -Force "$HOME\selio-download\v$version" | Out-Null
+Set-Location "$HOME\selio-download\v$version"
 $name = 'selio-windows-x86_64-password-edit.zip'
-scp "mygit:selio/releases/v0.2.0/$name" mygit:selio/releases/v0.2.0/SHA256SUMS .
+scp "mygit:selio/releases/v$version/$name" "mygit:selio/releases/v$version/SHA256SUMS" .
 if ($LASTEXITCODE -ne 0) { throw 'Download failed' }
 $expected = @(Get-Content SHA256SUMS | Where-Object { $_ -match ('^[a-fA-F0-9]{64}  ' + [regex]::Escape($name) + '$') })
 if ($expected.Count -ne 1 -or (Get-FileHash $name -Algorithm SHA256).Hash -ne ($expected[0] -split ' ')[0]) {
@@ -132,12 +134,12 @@ Neither installer changes the configuration or password stores. To check for fut
 
 ## 6. On-demand GUI updates
 
-No server changes are needed: the client uses `/selio/latest.toml`, the version directory named by the manifest, its SHA256SUMS and the corresponding package. Keep published releases immutable and increment the numeric Cargo package version before packaging a new release. Publish on the existing server using `publish-release selio` after the existing release preparation. The update client will not install the same or any older version. The 0.3.0 release tests upgrading from the previously installed 0.2.0 development build containing Set / Update.
+No server changes are needed: the client uses `/selio/latest.toml`, the version directory named by the manifest, its SHA256SUMS and the corresponding package. Keep published releases immutable and increment the numeric Cargo package version before packaging a new release. Publish on the existing server using `publish-release selio` after the existing release preparation. The update client will not install the same or any older version. Use a compatible earlier installed version containing Set / Update to test an upgrade after publishing.
 
 Manual acceptance tests (on both Linux and Windows, both variants):
-- Open Set / Update with the current 0.2.0 publication: expect no newer version. Disconnect from the server and verify the error is displayed in the GUI; regular Selio functions still work.
+- Open Set / Update when the installed version is the latest published version: expect no newer version. Disconnect from the server and verify the error is displayed in the GUI; regular Selio functions still work.
 - Check from a development executable; it may check for updates, but must refuse to replace the user installation.
-- Use a separate compatible test distribution, or the next real release (never overwrite 0.2.0). Build a newer package with matching RELEASE.txt. Configure `update_source` for the test distribution if needed. Verify the available version and selected variant; cancel at the offer, during download, and after verification. None of these actions may replace the installed executable.
+- Use a separate compatible test distribution, or the next real release (never overwrite a published version). Build a newer package with matching RELEASE.txt. Configure `update_source` for the test distribution if needed. Verify the available version and selected variant; cancel at the offer, during download, and after verification. None of these actions may replace the installed executable.
 - Deliberately alter a test archive after writing SHA256SUMS, or set a wrong RELEASE.txt variant in a test package and recompute its checksum. Installation must not be offered.
 - Restore the correct test package, download and confirm installation. On Linux reopen from ~/.local/bin/selio; on Windows wait for the helper's result dialog and verify Alt+P. Check that the selected feature variant and settings are unchanged.
 - Windows: attempt installation with another installed picker or clipboard-owner process active. Expect refusal and the old installation to remain usable; close the picker or let the clipboard owner expire and retry. If installation fails, follow the helper message (which retains backups if rollback cannot be completed).

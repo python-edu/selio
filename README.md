@@ -226,7 +226,7 @@ In the `password-edit` build, select an existing entry in Passwords and press Ct
 
 ### Manage passwords
 
-Build with `cargo build --release --features password-edit`. Without this feature only search and copy are available for passwords; Manage passwords remains visible but disabled in the Passwords header.
+Build with `cargo build --release --features password-edit`. Without this feature, passwords can still be searched and copied, checked against the server and updated by manual confirmed Pull or optional daily Pull. Adding, editing, deleting, password generation and Push are unavailable; Manage passwords remains visible but disabled in the Passwords header. Other Selio functions are unchanged.
 
 In Passwords a single click selects an entry; Enter copies it and closes the picker. Esc clears a nonempty search first, then closes the direct picker (or returns to the main menu). Ctrl+Q quits directly. Use Tab, Shift+Tab or click the header to switch between Passwords and Manage passwords. Returning restores the previous search and selected identifier. Ctrl+E directly edits the selected independent group/subject/field entry; Esc cancels and returns to the list. Ctrl+N opens management at Groups to add a new entry through the existing name/field workflow. Existing identifiers at other depths remain search/copy only (or individually deletable in the full build). Manage passwords is accessed from Passwords, not from a duplicate main menu row. The compact 12.5 logical-pixel footer is used throughout Selio, including the generator, update dialog and file picker; ordinary 16 logical-pixel list/input text stays unchanged. Password shortcuts are grouped including delete. Field editors show Enter: save (Ctrl+S for notes), Esc: cancel and the separate overwrite confirmation. For Gopass editing, use a version supporting `show --noparsing --unsafe --nofuzzysearch`.
 
@@ -396,8 +396,8 @@ selected. The original `selio pick` stdout protocol is unchanged.
 
 Passwords has five tabs: Passwords, Manage passwords (disabled in the
 read-only build), Sync, Repository and Settings. Use Tab / Shift+Tab or
-click the headers. Sync shows download/upload counts and Enter downloads
-changes explicitly. In the full build, Ctrl+P prepares an upload and shows
+click the headers. Sync shows download/upload counts; Enter checks and previews
+incoming changes, then a separate Enter confirms the download. In the full build, Ctrl+P prepares an upload and shows
 the net counts of changed, new and deleted encrypted entries plus any other
 changed repository files, compared with the last verified central commit.
 Renames count as a deletion and an addition; repeated edits count once.

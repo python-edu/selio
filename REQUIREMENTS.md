@@ -15,14 +15,19 @@ A fast, lightweight, cross-platform launcher and universal picker.
 
 Linux (X11 and Wayland) and Windows are primary desktop platforms. Android is a high-priority mobile target, initially read-only password access; a separate native mobile application may reuse portable Rust libraries. macOS is a desktop target of lower initial priority. Selio must not require a particular desktop environment, window manager, compositor or terminal emulator; optional platform adapters report unavailable capabilities.
 
-| Feature | Desktop | Android |
-|---|---|---|
-| Password search, read, copy | Required | Required |
-| Password add, edit, delete | Required | Prohibited |
-| Password synchronization | Read/write | Pull only |
-| File and directory search, open, copy path | Required | Optional |
-| Application launcher | Required | Optional |
-| Interactive configuration | Required | Required |
+| Feature | Desktop password-edit | Desktop readonly | Android (planned) |
+|---|---|---|---|
+| Password search, read, copy | Required | Required | Required |
+| Password add, edit, delete and generator | Required | Prohibited | Prohibited |
+| Password synchronization | Check, Pull, confirmed Push | Check, Pull only | Pull only |
+| File and directory search, open, copy path | Required | Required | Optional |
+| Application launcher | Required | Required | Optional |
+| Interactive configuration | Required | Required | Required |
+
+Both desktop variants provide manual confirmed Pull and optional once-daily
+fast-forward Pull. The readonly restriction applies to password management
+and uploads through Selio, not the other desktop features or receiving
+updates. It does not replace server-side read-only credentials.
 
 Volume, Wi-Fi, Bluetooth and clipboard history are deferred.
 

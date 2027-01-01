@@ -71,7 +71,7 @@ On Windows verify differently-cased directory exclusion names, Ctrl+V and ordina
 
 ## Optional password management
 
-Build with `cargo build --release --features password-edit` to enable Manage passwords editing. The default build retains search and copy only. Management reads and saves one selected field under `group/subject/field`. The root TOML array `password_fields` supplies the suggested names and order. Other path depths remain available in ordinary search.
+Build with `cargo build --release --features password-edit` to enable Manage passwords editing. The default build retains password search, copy, repository status, Check now and both manual confirmed and optional daily Pull. It excludes local password management, generation and Push; other Selio functions are unchanged. Management reads and saves one selected field under `group/subject/field`. The root TOML array `password_fields` supplies the suggested names and order. Other path depths remain available in ordinary search.
 
 Run `cargo test` and `cargo test --features password-edit`. For manual checks use isolated disposable Pass and Gopass stores with test keys. Verify the selected backend and store first, especially when using auto. In each disposable store verify ordinary Delete edits the query, Ctrl+D and footer click show the full selected identifier, Esc cancels, Enter confirms once, the query survives and neighboring entries remain. Test a legacy identifier and one file with a same-name subdirectory if supported. Check that the read-only build offers no deletion action and that a failed or stale deletion does not leave a usable stale result list. Do not expect historical Git versions to be erased.
 
@@ -395,9 +395,12 @@ and Esc from a settings editor returns to the password Settings tab. Verify colo
 context of footers in all screens including Files, Recent, Downloads,
 Network, picker, settings, applications and help.
 
-Verify all five password tabs, disabled Pull/Push and the Repository audit
-Overview/Details on both OSes and both build variants.
-Test the interval toggle, persistence, manual checks with automatic checks
+Verify all five password tabs and the Repository audit Overview/Details on
+both OSes and both build variants. Pull and Check now remain available in
+both builds when the store is configured; Push and Manage passwords are
+unavailable in readonly. Confirm unavailable transfers without a Git store
+or configured upstream are reported safely.
+Test the daily Pull toggle, persistence, manual checks with automatic Pull
 disabled, and automatic discovery. Test provider/store changes and Git
 configuration writes only against disposable stores.
 Check keyboard and mouse controls and long paths at minimum size and high DPI.
