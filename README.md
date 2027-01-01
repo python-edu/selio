@@ -469,8 +469,13 @@ Both variants may download changes; only the full variant allows local edits.
 
 Fetch is limited to the configured SSH remote and branch, into a private
 local ref refs/selio/password-check (normal remote-tracking refs are not
-changed). The daily download only applies clean fast-forwards. Explicit Pull
-in either variant can also merge divergent histories into one local merge
+changed). The daily download only applies clean fast-forwards. In Sync,
+Enter fetches the latest comparison and previews incoming commits and net
+entry changes, without modifying local entries. Enter confirms the existing
+Pull preview; Esc cancels it. Selio rechecks the exact repository and both
+commit tips before applying the approved changes. If no updates are available,
+or the transfer succeeds, is cancelled or fails, Sync shows the result.
+Explicit Pull in either variant can also merge divergent histories into one local merge
 commit if both sides' committed files can be preserved. It requires a clean
 worktree, one common merge base and a Git identity; different changes to the
 same path are refused, even if a text merge driver could combine them.

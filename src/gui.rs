@@ -903,9 +903,11 @@ impl ApplicationHandler for Picker {
             WindowEvent::ModifiersChanged(m)=>self.modifiers=m.state(),
             WindowEvent::KeyboardInput{event,is_synthetic,..} if event.state==ElementState::Pressed=>{
                 if !self.focused || is_synthetic || self.modifiers.super_key() { return; }
-                if self.page==Page::Sync && self.sync.confirming_push() {
+                if self.page==Page::Sync && (self.sync.confirming_push() || self.sync.confirming_pull()) {
                     if !event.repeat && self.modifiers.is_empty() {
                         match event.logical_key {
+                            Key::Named(NamedKey::Enter) if self.sync.confirming_pull()=>self.confirm_pull(),
+                            Key::Named(NamedKey::Escape) if self.sync.confirming_pull()=>self.cancel_pull(),
                             Key::Named(NamedKey::Enter)=>self.confirm_push(),
                             Key::Named(NamedKey::Escape)=>self.cancel_push(),
                             _=>{}
@@ -1268,7 +1270,7 @@ fn password_tab_positions(font: &render::ScaledFont) -> Vec<(PasswordTab,usize,u
 }
 impl Picker {
     fn select_password_tab(&mut self, tab: PasswordTab) {
-        if !tab.enabled() || self.sync.confirming_push() || self.password_list.is_some() || self.sync.manual_transfer_busy() || self.sync.setting_busy() || PasswordTab::active(self.page)==Some(tab) { return; }
+        if !tab.enabled() || self.sync.confirming_push() || self.sync.confirming_pull() || self.password_list.is_some() || self.sync.manual_transfer_busy() || self.sync.setting_busy() || PasswordTab::active(self.page)==Some(tab) { return; }
         if self.daily_pull.is_some() {
             self.error = "Automatic download in progress; passwords can still be copied".into();
             return;

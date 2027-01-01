@@ -515,8 +515,8 @@ The daily download is triggered once per local calendar day by the first
 graphical Selio launch, not a resident service or periodic timer. The helper
 only reads the selected password repository's configured SSH branch, and
 applies a clean fast-forward locally. Manual Check now fetches without
-applying changes; Sync / Enter explicitly pulls and may safely merge divergent
-histories. Push is explicit and confirmed in the full build only. The previous
+applying changes; Sync / Enter fetches and previews changes, then a separate
+Enter confirms Pull, which may safely merge divergent histories. Push is explicit and confirmed in the full build only. The previous
 status-check interval is superseded. Both builds can receive updates; local
 editing remains a full-build feature.
 The implementation uses Rust's standard file locking API (Rust 1.89 or newer).
@@ -527,7 +527,9 @@ Validate on disposable password stores before enabling on production stores.
 On Debian and Windows, in both variants, use disposable SSH-backed stores
 with configured Git identity. Create independent local and server commits
 on different entries. Daily Pull and Check now must leave the local branch
-unchanged; manual Pull must retain both original commits and their authors
+unchanged. In Sync, press Enter to fetch and verify the preview counts;
+Esc cancels without changing HEAD or entries. Repeat, then press Enter
+again to confirm. Manual Pull must retain both original commits and their authors
 as ancestors of one new local merge commit, with all entries intact. For one
 local and nineteen server commits, the resulting counts must be two to upload
 and zero to download. The server branch must remain unchanged, and another
@@ -535,3 +537,11 @@ Pull must not create another commit. Test conflicting different edits to the
 same encrypted path, file/directory conflicts, a dirty tree, missing identity
 and unrelated histories: no merge commit, no lost files, a clear warning.
 After an attempted conflicting merge, verify the original clean state.
+
+Verify that an unchanged server produces "No commits to download" with no
+confirmation. Check a fast-forward and a divergent download: Sync reports
+the downloaded commit count. If either tip changes after preview, the
+confirmation must be refused; the user must request a new preview. Hold
+Enter during the preview and verify auto-repeat never confirms. On Linux
+X11/i3, switch to another application and back while Sync is idle, checking
+or showing confirmation; no additional window is created for confirmation.

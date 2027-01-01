@@ -313,8 +313,11 @@ Push may invoke the existing SSH askpass helper. It labels recognizable SSH
 key-passphrase and account-password prompts without guessing unknown prompt
 types. The shared eye renderer and F2 optionally reveal the existing secret
 buffer without copying it; loss of focus remasks it. Fetch uses an isolated
-local ref. Daily Pull applies only clean fast-forwards. Manual Pull in both
-variants can also create a local two-parent merge commit with a clean store,
+local ref. Daily Pull applies only clean fast-forwards. Manual Pull fetches
+and previews incoming changes in the existing Sync confirmation view.
+Only a separate confirmation applies changes after revalidating the
+repository, branch and both commit tips; cancellation performs no merge.
+Manual Pull in both variants can also create a local two-parent merge commit with a clean store,
 one common merge base and Git identity. Reject different changes to the same
 path, disable automatic conflict resolution and verify the resulting tree
 preserves each side before committing. Abort an unsuccessful merge started by

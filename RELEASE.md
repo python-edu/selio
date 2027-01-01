@@ -167,7 +167,9 @@ store, never real passwords, to verify:
   confirm with Enter: verify one exact existing commit reaches the remote
   and counts are zero. Test both agent authentication and a prompted SSH
   credential where possible. With divergent or dirty local history the
-  upload must be refused; never force push. Verify manual Pull merges
+  upload must be refused; never force push. Verify manual Pull previews
+  incoming changes before approval, Esc cancels, and a changed tip requires
+  a fresh preview. Verify manual Pull merges
   independent divergent changes, preserves both original commits and leaves
   the server unchanged. Verify conflicts are refused or aborted, while daily
   Pull remains fast-forward only. The readonly build must not expose upload

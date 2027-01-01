@@ -64,6 +64,9 @@ pub(super) struct State {
     job: Option<JoinHandle<Audit>>,
     job_force: bool,
     job_pull: bool,
+    job_pull_confirmed: bool,
+    pull_confirmation: Option<PullPlan>,
+    pull_notice: Option<(String,bool)>,
     job_push: bool,
     push_confirmation: Option<PushPlan>,
     discovery_pull: bool,
@@ -276,6 +279,8 @@ struct Audit {
     push_url: Option<String>,
     target_key: Option<String>,
     push_notice: Option<(String,bool)>,
+    pull_notice: Option<(String,bool)>,
+    pull_plan: Option<PullPlan>,
     upload_changes: Option<UploadChanges>,
     pull_warning: Option<String>,
     pulled: bool,
@@ -526,7 +531,7 @@ pub(super) fn daily_worker_needed() -> bool {
 }
 
 #[derive(Clone,Copy,PartialEq,Eq)]
-enum Operation { Cached, Check, Pull, Daily, Push }
+enum Operation { Cached, Check, PullPreview, Pull, Daily, Push }
 
 /// Net file differences between the confirmed central commit and local HEAD.
 /// Inspect only names and Git status, never the contents of encrypted entries.
@@ -588,13 +593,60 @@ impl PushPlan {
     }
     fn matches_server(&self,server:&str)->bool {self.server==server}
 }
-fn inspect(root: &Path, manager: Option<selio::pass::Manager>, operation:Operation, prompt:Option<&Path>, push:Option<&PushPlan>) -> Audit {
+// Approval binds the proposed download to the exact repository and tips.
+#[derive(Clone,Debug)]
+struct PullPlan {
+    key:String, branch:String, local:String, server:String,
+    ahead:u64, behind:u64, changes:UploadChanges,
+}
+impl PullPlan {
+    fn matches(&self,key:&str,branch:&str,local:&str,server:&str)->bool {
+        self.key==key && self.branch==branch && self.local==local && self.server==server
+    }
+    fn lines(&self)->Vec<String> {
+        let mut lines=vec![format!("{} {} to download",self.behind,if self.behind==1 {"commit"}else{"commits"})];
+        if self.ahead>0 {
+            lines.push(format!("{} local {} retained (merge)",self.ahead,if self.ahead==1 {"commit"}else{"commits"}));
+        }
+        lines.extend(self.changes.lines());
+        lines
+    }
+}
+
+// Preview changes on the server side only; do not compare a divergent
+// local tip directly to the server (that would count local edits as removals).
+fn preview_pull(root:&Path,key:&str,branch:&str,local:&str,server:&str)->io::Result<Option<PullPlan>> {
+    let (ahead,behind)=count_changes(root,local,server).ok_or_else(||failure("Cannot compare commit history"))?;
+    if behind==0 {return Ok(None);}
+    if !clean_for_pull(root,branch,local) {
+        return Err(failure("Finish local changes before downloading"));
+    }
+    let base=if ahead==0 {local.to_owned()}else{
+        local_value(root,&["merge-base","--all",local,server]).filter(|v|oid(v))
+            .ok_or_else(||failure("Download skipped: no unique common ancestor"))?
+    };
+    let changes=upload_changes(root,&base,server).ok_or_else(||failure("Cannot count server changes"))?;
+    Ok(Some(PullPlan{key:key.into(),branch:branch.into(),local:local.into(),server:server.into(),ahead,behind,changes}))
+}
+
+fn confirmed_download(root:&Path,key:&str,branch:&str,local:&str,server:&str,plan:Option<&PullPlan>)->io::Result<String> {
+    let plan=plan.filter(|p|p.matches(key,branch,local,server) && p.behind>0
+        && count_changes(root,local,server)==Some((p.ahead,p.behind)))
+        .ok_or_else(||failure("Repository changed; review a new Pull before downloading"))?;
+    if !apply_download(root,branch,local,server,Operation::Pull)? {
+        return Err(failure("Download did not apply the confirmed commits"));
+    }
+    Ok(format!("Downloaded {} {}{}",plan.behind,if plan.behind==1 {"commit"}else{"commits"},
+        if plan.ahead>0 {" (merged histories)"}else{""}))
+}
+
+fn inspect(root: &Path, manager: Option<selio::pass::Manager>, operation:Operation, prompt:Option<&Path>, push:Option<&PushPlan>, pull:Option<&PullPlan>) -> Audit {
     let mut report = Audit { version: manager.as_ref().and_then(|m| m.version()), ..Default::default() };
     if let Some(m)=manager.as_ref().filter(|m|matches!(m,selio::pass::Manager::Gopass)) {
         report.auto_sync=m.gopass_bool("core.autosync",None).ok();
         report.auto_push=m.gopass_bool("core.autopush",None).ok();
     }
-    if let Err(e) = inspect_git(root, &mut report, operation,prompt,push) { report.error = Some(e.to_string()); }
+    if let Err(e) = inspect_git(root, &mut report, operation,prompt,push,pull) { report.error = Some(e.to_string()); }
     if report.pulled {report.refreshed_entries=manager.as_ref().and_then(|m|m.entries().ok()); if report.refreshed_entries.is_none(){report.pull_warning=Some("Downloaded; reopen Passwords to reload entries".into());}}
     report
 }
@@ -608,7 +660,7 @@ pub(super) fn daily_pull() -> io::Result<()> {
     let Ok(manager)=selio::pass::Manager::selected() else {return Ok(());};
     let Ok(root)=manager.repository_root() else {return Ok(());};
     let mut report=Audit::default();
-    let _=inspect_git(&root,&mut report,Operation::Daily,None,None);
+    let _=inspect_git(&root,&mut report,Operation::Daily,None,None,None);
     Ok(())
 }
 
@@ -785,9 +837,9 @@ fn apply_download(root:&Path,branch:&str,local:&str,server:&str,operation:Operat
 
 // Keep successful local metadata even if the SSH check fails. Never infer
 // agreement from the cached remote-tracking ref or a failed connection.
-fn inspect_git(root: &Path, report: &mut Audit, operation:Operation, prompt:Option<&Path>, push:Option<&PushPlan>) -> io::Result<()> {
+fn inspect_git(root: &Path, report: &mut Audit, operation:Operation, prompt:Option<&Path>, push:Option<&PushPlan>, pull:Option<&PullPlan>) -> io::Result<()> {
     // The daily helper already holds the transfer lock before discovery.
-    let _lock=if matches!(operation,Operation::Check|Operation::Pull|Operation::Push) {Some(transfer_lock()?)}else{None};
+    let _lock=if matches!(operation,Operation::Check|Operation::PullPreview|Operation::Pull|Operation::Push) {Some(transfer_lock()?)}else{None};
     exact_root(root)?;
     report.local_author = local_value(root,&["config","--local","--get","user.name"]);
     report.local_email = local_value(root,&["config","--local","--get","user.email"]);
@@ -832,12 +884,17 @@ fn inspect_git(root: &Path, report: &mut Audit, operation:Operation, prompt:Opti
             operation=Operation::Cached;
         }
     }
+    if operation==Operation::Pull && (prompt.is_none() ||
+        !pull.is_some_and(|p|p.key==key && p.branch==branch && p.local==local)) {
+        report.pull_notice=Some(("Repository changed; review a new Pull before downloading".into(),false));
+        operation=Operation::Cached;
+    }
     let mut saved=read_snapshot(&key);
     report.attempt_time=saved.attempt; report.success_time=saved.success;
     report.pull_warning=saved.pull_warning.clone();
     let today=local_day(SystemTime::now());
     let due=operation==Operation::Daily && today.is_some() && (saved.attempt.is_none() || saved.daily_date!=today);
-    let network=due || matches!(operation,Operation::Check|Operation::Pull|Operation::Push);
+    let network=due || matches!(operation,Operation::Check|Operation::PullPreview|Operation::Pull|Operation::Push);
     let mut local=local;
     if network {
         report.attempted=true;
@@ -859,6 +916,9 @@ fn inspect_git(root: &Path, report: &mut Audit, operation:Operation, prompt:Opti
             Err(e)=>{
                 if operation==Operation::Push {
                     report.push_notice=Some(("Upload not started: server check failed".into(),false));
+                }
+                if matches!(operation,Operation::PullPreview|Operation::Pull) {
+                    report.pull_notice=Some(("Download not started: server check failed".into(),false));
                 }
                 saved.finish_failure(e.to_string(),auth_required);
             }
@@ -898,7 +958,20 @@ fn inspect_git(root: &Path, report: &mut Audit, operation:Operation, prompt:Opti
                     };
                     report.push_notice=Some(match result {Ok(message)=>(message.into(),true),Err(message)=>(message.into(),false)});
                 }
-                if matches!(operation,Operation::Pull|Operation::Daily) {
+                if operation==Operation::PullPreview {
+                    match preview_pull(root,&key,&branch,&local,&hash) {
+                        Ok(Some(plan))=>report.pull_plan=Some(plan),
+                        Ok(None)=>report.pull_notice=Some(("No commits to download".into(),true)),
+                        Err(error)=>report.pull_notice=Some((error.to_string(),false)),
+                    }
+                } else if operation==Operation::Pull {
+                    // Re-fetch under the transfer lock; the user must never
+                    // apply a different server tip than the one they approved.
+                    match confirmed_download(root,&key,&branch,&local,&hash,pull) {
+                        Ok(message)=>{report.pulled=true;report.pull_notice=Some((message,true));}
+                        Err(error)=>{report.pull_notice=Some((error.to_string(),false));}
+                    }
+                } else if operation==Operation::Daily {
                     warning=match apply_download(root,&branch,&local,&hash,operation) {
                         Ok(applied)=>{report.pulled=applied;None}
                         Err(error)=>Some(error.to_string()),
@@ -973,6 +1046,21 @@ impl State {
     pub(super) fn manual_transfer_busy(&self)->bool {self.manual_pull_busy() || self.job_push}
     pub(super) fn push_busy(&self)->bool {self.job_push}
     pub(super) fn confirming_push(&self)->bool {self.push_confirmation.is_some()}
+    pub(super) fn confirming_pull(&self)->bool {self.pull_confirmation.is_some()}
+    pub(super) fn pull_notice(&self)->Option<(&str,bool)> {
+        self.pull_notice.as_ref().map(|(message,ok)|(message.as_str(),*ok))
+    }
+    pub(super) fn pull_progress(&self)->&'static str {
+        if self.job_pull_confirmed {"Downloading…"}else if self.manual_pull_busy() {"Checking server…"}else{"Enter to check changes"}
+    }
+    pub(super) fn pull_change_lines(&self)->Vec<String> {
+        self.pull_confirmation.as_ref().map(PullPlan::lines).unwrap_or_default()
+    }
+    fn cancel_pull(&mut self) {
+        self.pull_confirmation=None;
+        self.pull_notice=Some(("Download cancelled".into(),false));
+        self.scroll=0;
+    }
     pub(super) fn push_notice(&self)->Option<(&str,bool)> {
         self.audit.as_ref()?.push_notice.as_ref().map(|(message,ok)|(message.as_str(),*ok))
     }
@@ -981,7 +1069,7 @@ impl State {
     }
     fn prepare_push(&mut self)->Result<(),&'static str> {
         if !cfg!(feature="password-edit") {return Err("Upload unavailable in read-only build");}
-        if self.checking() || self.setting_busy() {return Err("Wait for the current check");}
+        if self.checking() || self.setting_busy() || self.confirming_pull() {return Err("Wait for the current check");}
         let a=self.audit.as_ref().ok_or("Check the repository first")?;
         let key=a.target_key.clone().ok_or("No configured server; check Repository")?;
         let local=a.local.clone().ok_or("No local commit to upload")?;
@@ -1025,7 +1113,7 @@ impl State {
     pub(super) fn check_feedback(&self) -> (String,bool) {
         if self.manual_queued || self.manual_pull_queued {return ("Request queued…".into(),false);}
         if self.discovery.is_some() {return ("Detecting store…".into(),false);}
-        if self.job.is_some() {return (if self.job_push {"Uploading…".into()}else if self.job_pull {"Downloading…".into()}else{"Checking…".into()},false);}
+        if self.job.is_some() {return (if self.job_push {"Uploading…".into()}else if self.job_pull {self.pull_progress().into()}else{"Checking…".into()},false);}
         let Some(a)=self.audit.as_ref() else {return ("Not checked yet".into(),false);};
         if a.error.is_some() {return ("Check failed".into(),false);}
         if a.pull_warning.is_some() {return ("Download skipped".into(),false);}
@@ -1042,6 +1130,7 @@ impl State {
     // check do not queue additional network operations.
     fn request_manual_check(&mut self, manager: Option<selio::pass::Manager>) -> Result<(), &'static str> {
         if self.job_push {return Err("Wait for upload to finish");}
+        if self.confirming_pull() {return Err("Confirm or cancel Pull first");}
         if self.setting_busy() {return Err("Wait for the setting to finish saving");}
         if self.discovery.is_some() {
             self.discovery_check=true;
@@ -1061,8 +1150,12 @@ impl State {
     }
 
     fn request_manual_pull(&mut self, manager:Option<selio::pass::Manager>)->Result<(), &'static str> {
-        if self.job_push {return Err("Wait for upload to finish");}
+        if self.job_push || self.confirming_push() {return Err("Wait for upload to finish");}
+        if self.confirming_pull() {return Err("Confirm or cancel Pull first");}
         if self.setting_busy() {return Err("Wait for the setting to finish saving");}
+        if self.manual_pull_busy() {return Ok(());}
+        self.pull_notice=None;
+        self.scroll=0;
         if self.discovery.is_some() {self.discovery_check=true;self.discovery_force=true;self.discovery_pull=true;}
         else if self.job.is_some() {if !self.job_pull {self.manual_pull_queued=true;}}
         else if self.root.is_some() {self.job_pull=true;self.start(true,true);}
@@ -1186,7 +1279,9 @@ impl State {
         let Some(root) = self.root.clone() else { return; };
         let manager = self.manager.clone();
         self.job_force=force;
-        let operation=if self.job_push {Operation::Push}else if self.job_pull {Operation::Pull}else if check_server && force {Operation::Check}else{Operation::Cached};
+        self.job_pull_confirmed=self.job_pull && self.confirming_pull();
+        let operation=if self.job_push {Operation::Push}else if self.job_pull_confirmed {Operation::Pull}
+            else if self.job_pull {Operation::PullPreview}else if check_server && force {Operation::Check}else{Operation::Cached};
         // The temporary file is a liveness token with optional window coordinates, never a secret.
         // Dropping the State on exit or changing stores invalidates the prompt.
         self.manual_lifetime=if force {
@@ -1201,14 +1296,17 @@ impl State {
                 Err(_)=>{
                     self.audit=Some(Audit {error:Some("Cannot start manual authentication".into()),..Default::default()});
                     self.checked=Some(SystemTime::now());
-                    self.job_force=false; self.job_pull=false; self.job_push=false; self.push_confirmation=None;
+                    if self.job_pull {self.pull_notice=Some(("Cannot start manual authentication".into(),false));}
+                    self.job_force=false; self.job_pull=false; self.job_pull_confirmed=false;
+                    self.job_push=false; self.push_confirmation=None; self.pull_confirmation=None;
                     return;
                 }
             }
         } else {None};
         let prompt=self.manual_lifetime.as_ref().map(|g|g.path().to_owned());
         let push=if self.job_push {self.push_confirmation.take()}else{None};
-        self.job = Some(thread::spawn(move || inspect(&root, manager, operation,prompt.as_deref(),push.as_ref())));
+        let pull=if self.job_pull_confirmed {self.pull_confirmation.take()}else{None};
+        self.job = Some(thread::spawn(move || inspect(&root, manager, operation,prompt.as_deref(),push.as_ref(),pull.as_ref())));
     }
 
     fn poll(&mut self) -> bool {
@@ -1220,6 +1318,7 @@ impl State {
                     self.start(self.discovery_check,self.discovery_force);
                 }
                 _ => {
+                    if self.discovery_pull {self.pull_notice=Some(("Cannot detect password Git repository".into(),false));}
                     self.audit=Some(Audit {error:Some("Cannot detect password Git repository — check Settings".into()),..Default::default()});
                     self.checked=Some(SystemTime::now());
                 }
@@ -1230,13 +1329,25 @@ impl State {
         if self.job.as_ref().is_some_and(|job| job.is_finished()) {
             let result = self.job.take().unwrap().join();
             self.manual_lifetime=None;
-            self.audit = Some(result.unwrap_or_else(|_| Audit { error: Some("Status check stopped".into()), ..Default::default() }));
+            let mut audit=result.unwrap_or_else(|_| Audit { error: Some("Status check stopped".into()), ..Default::default() });
+            if self.job_pull {
+                self.scroll=0;
+                // Failed/stale comparisons never open the confirmation view.
+                self.pull_confirmation=if audit.error.is_none() && !audit.cache_error {audit.pull_plan.take()}else{None};
+                self.pull_notice=audit.pull_notice.take().or_else(|| {
+                    if self.pull_confirmation.is_some() {None}
+                    else {Some((audit.error.clone().unwrap_or_else(||"Download could not be verified".into()),false))}
+                });
+            }
+            self.audit=Some(audit);
             self.checked = Some(SystemTime::now());
             self.attempted=self.audit.as_ref().and_then(|a|a.attempt_time);
             self.successful=self.audit.as_ref().and_then(|a|a.success_time);
             self.job_force=false;
             self.job_pull=false;
+            self.job_pull_confirmed=false;
             self.job_push=false;
+            if self.confirming_pull() {self.manual_queued=false;self.manual_pull_queued=false;}
             if std::mem::take(&mut self.manual_pull_queued) {self.manual_queued=false;self.job_pull=true;self.start(true,true);}
             else if std::mem::take(&mut self.manual_queued) {self.start(true,true);}
             return true;
@@ -1421,6 +1532,18 @@ impl Picker {
         } else {self.cancel_push();}
     }
 
+    pub(super) fn cancel_pull(&mut self) {
+        self.sync.cancel_pull();
+        self.error.clear();
+    }
+    pub(super) fn confirm_pull(&mut self) {
+        self.capture_prompt_center();
+        if self.sync.confirming_pull() && !self.sync.checking() && self.sync.root.is_some() {
+            self.sync.job_pull=true;
+            self.sync.start(true,true);
+        } else {self.cancel_pull();}
+    }
+
     pub(super) fn manual_pull(&mut self) {
         self.capture_prompt_center();
         self.error.clear();
@@ -1449,7 +1572,7 @@ impl Picker {
             // The provider may have created a commit during an edit. Refresh
             // the local comparison after an earlier audit has finished, but
             // do not fetch or change the last successful server-check date.
-            if self.sync.local_refresh_pending && self.sync.root.is_some() && !self.sync.checking() {
+            if self.sync.local_refresh_pending && self.sync.root.is_some() && !self.sync.checking() && !self.sync.confirming_pull() {
                 self.sync.local_refresh_pending=false;
                 self.sync.start(false,false);
             }
@@ -1914,6 +2037,91 @@ mod tests {
     }
 
     #[test]
+    fn pull_preview_requires_explicit_confirmation_and_reports_result() {
+        let dir=merge_fixture();
+        let root=dir.path();
+        let local=local_value(root,&["rev-parse","HEAD"]).unwrap();
+        merge_setup(root,&["switch","incoming"]);
+        let server=merge_commit(root,"remote.gpg","remote ciphertext","Server <server@example.invalid>");
+        merge_setup(root,&["switch","main"]);
+        let plan=preview_pull(root,"repo","main",&local,&server).unwrap().unwrap();
+        assert_eq!(plan.lines(),["1 commit to download","1 new entry"]);
+        assert!(clean_for_pull(root,"main",&local));
+        assert!(!root.join("remote.gpg").exists());
+        assert!(confirmed_download(root,"repo","main",&local,&server,None).is_err());
+        assert!(clean_for_pull(root,"main",&local));
+        assert_eq!(confirmed_download(root,"repo","main",&local,&server,Some(&plan)).unwrap(),"Downloaded 1 commit");
+        assert!(clean_for_pull(root,"main",&server));
+        assert!(preview_pull(root,"repo","main",&server,&server).unwrap().is_none());
+        assert_eq!(std::fs::read_to_string(root.join("remote.gpg")).unwrap(),"remote ciphertext");
+    }
+
+    #[test]
+    fn pull_confirmation_refuses_changed_tips_destination_and_dirty_tree() {
+        let dir=merge_fixture();
+        let root=dir.path();
+        let local=merge_commit(root,"local.gpg","local ciphertext","Local <local@example.invalid>");
+        merge_setup(root,&["switch","incoming"]);
+        let server=merge_commit(root,"remote.gpg","remote ciphertext","Server <server@example.invalid>");
+        merge_setup(root,&["switch","main"]);
+        let plan=preview_pull(root,"repo","main",&local,&server).unwrap().unwrap();
+        assert_eq!(plan.lines(),["1 commit to download","1 local commit retained (merge)","1 new entry"]);
+        assert!(clean_for_pull(root,"main",&local));
+        assert!(confirmed_download(root,"other","main",&local,&server,Some(&plan)).is_err());
+
+        merge_setup(root,&["switch","incoming"]);
+        let newer=merge_commit(root,"remote.gpg","another ciphertext","Server <server@example.invalid>");
+        merge_setup(root,&["switch","main"]);
+        assert!(confirmed_download(root,"repo","main",&local,&newer,Some(&plan)).is_err());
+        assert!(clean_for_pull(root,"main",&local));
+        std::fs::write(root.join("untracked.gpg"),"local dummy").unwrap();
+        assert!(confirmed_download(root,"repo","main",&local,&server,Some(&plan)).is_err());
+        assert!(root.join("untracked.gpg").exists());
+        std::fs::remove_file(root.join("untracked.gpg")).unwrap();
+        let newer_local=merge_commit(root,"local.gpg","another local ciphertext","Local <local@example.invalid>");
+        assert!(confirmed_download(root,"repo","main",&newer_local,&server,Some(&plan)).is_err());
+        assert!(clean_for_pull(root,"main",&newer_local));
+        assert!(!root.join("remote.gpg").exists());
+    }
+
+    #[test]
+    fn completed_preview_only_opens_confirmation_and_cancel_never_starts_transfer() {
+        let plan=PullPlan{key:"repo".into(),branch:"main".into(),local:"a".repeat(40),
+            server:"b".repeat(40),ahead:0,behind:2,changes:UploadChanges{added:1,..Default::default()}};
+        let mut state=State {job_pull:true,job:Some(thread::spawn(move ||Audit{
+            pull_plan:Some(plan),..Default::default()
+        })),..Default::default()};
+        let deadline=Instant::now()+Duration::from_secs(2);
+        while !state.job.as_ref().unwrap().is_finished() && Instant::now()<deadline {
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert!(state.poll());
+        assert!(state.confirming_pull());
+        assert_eq!(state.pull_change_lines(),["2 commits to download","1 new entry"]);
+        assert!(state.job.is_none() && !state.manual_transfer_busy());
+        assert!(state.request_manual_pull(None).is_err());
+        state.cancel_pull();
+        assert!(!state.confirming_pull() && state.job.is_none());
+        assert_eq!(state.pull_notice(),Some(("Download cancelled",false)));
+    }
+
+    #[test]
+    fn failed_preview_never_opens_confirmation() {
+        let plan=PullPlan{key:"repo".into(),branch:"main".into(),local:"a".repeat(40),
+            server:"b".repeat(40),ahead:0,behind:2,changes:Default::default()};
+        let mut state=State {job_pull:true,job:Some(thread::spawn(move ||Audit{
+            pull_plan:Some(plan),error:Some("Check failed".into()),..Default::default()
+        })),..Default::default()};
+        let deadline=Instant::now()+Duration::from_secs(2);
+        while !state.job.as_ref().unwrap().is_finished() && Instant::now()<deadline {
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert!(state.poll());
+        assert!(!state.confirming_pull() && state.job.is_none());
+        assert_eq!(state.pull_notice(),Some(("Check failed",false)));
+    }
+
+    #[test]
     fn manual_pull_merges_divergence_but_daily_pull_does_not() {
         let dir=merge_fixture();
         let root=dir.path();
@@ -1927,7 +2135,9 @@ mod tests {
         assert_eq!(count_changes(root,&local,&server),Some((1,19)));
         assert!(apply_download(root,"main",&local,&server,Operation::Daily).is_err());
         assert!(clean_for_pull(root,"main",&local));
-        assert!(apply_download(root,"main",&local,&server,Operation::Pull).unwrap());
+        let plan=preview_pull(root,"repo","main",&local,&server).unwrap().unwrap();
+        assert!(clean_for_pull(root,"main",&local));
+        assert_eq!(confirmed_download(root,"repo","main",&local,&server,Some(&plan)).unwrap(),"Downloaded 19 commits (merged histories)");
         let head=local_value(root,&["rev-parse","HEAD"]).unwrap();
         assert_eq!(local_value(root,&["rev-list","--parents","-n","1",&head]).unwrap(),format!("{head} {local} {server}"));
         assert_eq!(count_changes(root,&head,&server),Some((2,0)));

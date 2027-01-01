@@ -148,15 +148,20 @@ fn draw_sync_audit(state: &mut super::sync::State, error: &str, buf: &mut [u32],
 fn draw_sync_summary(state:&mut super::sync::State,error:&str,buf:&mut[u32],w:usize,h:usize,font:&ScaledFont) {
     let px=|n:f32|(n*font.scale).round() as usize;
     let left=px(24.0); let value_x=px(244.0).min(w/2);
-    if state.confirming_push() {
-        text(buf,w,h,font,left,px(80.0),"Do you want to send these changes:",0xefc36b);
-        let lines=state.push_change_lines();
+    if state.confirming_push() || state.confirming_pull() {
+        let pull=state.confirming_pull();
+        text(buf,w,h,font,left,px(80.0),if pull {"Do you want to download these changes:"}else{"Do you want to send these changes:"},0xefc36b);
+        let lines=if pull {state.pull_change_lines()}else{state.push_change_lines()};
+        // Same confirmation view for both actions; fit the extra Pull counts
+        // at the minimum window height without changing Push's layout.
+        let start=if pull {105.0}else{115.0};
+        let step=if pull {23.0}else{27.0};
         for (i,line) in lines.iter().enumerate() {
-            text(buf,w,h,font,left+px(20.0),px(115.0+27.0*i as f32),line,0xe2e4e6);
+            text(buf,w,h,font,left+px(20.0),px(start+step*i as f32),line,0xe2e4e6);
         }
-        let bottom=115.0+27.0*lines.len() as f32;
-        text(buf,w,h,font,left,px(bottom+8.0),"to the central repository?",0xefc36b);
-        let y=px(bottom+55.0);
+        let bottom=start+step*lines.len() as f32;
+        text(buf,w,h,font,left,px(bottom+8.0),if pull {"from the central repository?"}else{"to the central repository?"},0xefc36b);
+        let y=px(bottom+if pull {43.0}else{55.0});
         text(buf,w,h,font,left,y,"Enter",0xefc36b);
         text(buf,w,h,font,left+text_width(font,"Enter "),y,"(Yes)",0xe2e4e6);
         let no_x=left+px(205.0);
@@ -167,12 +172,17 @@ fn draw_sync_summary(state:&mut super::sync::State,error:&str,buf:&mut[u32],w:us
     }
     let mut lines=Vec::new();
     if !error.is_empty(){for line in wrap_audit_value(font,error,w.saturating_sub(value_x+px(26.0)).max(1)){lines.push(("Action",line,0xe48686));}}
+    if let Some((notice,ok))=state.pull_notice() {
+        for (i,line) in wrap_audit_value(font,notice,w.saturating_sub(value_x+px(26.0)).max(1)).into_iter().enumerate() {
+            lines.push((if i==0 {"Download result"}else{""},line,if ok{0x9acb8b}else{0xe48686}));
+        }
+    }
     for (label,value) in state.sync_summary() {
         for (i,line) in wrap_audit_value(font,&value,w.saturating_sub(value_x+px(26.0)).max(1)).into_iter().enumerate() {
             lines.push((if i==0 {label}else{""},line,if label=="Check error" || (label=="Last check" && value.contains("Check failed")) {0xe48686} else if label=="Warning" {0xefc36b} else if value=="0" && label.starts_with("Commits") {0x9acb8b} else {0xe2e4e6}));
         }
     }
-    lines.push(("Pull — download",if state.manual_pull_busy() {"Downloading…".into()}else{"Enter to download".into()},0xe2e4e6));
+    lines.push(("Pull — download",state.pull_progress().into(),0xe2e4e6));
     lines.push(("Push — upload",if state.push_busy() {"Uploading…".into()}else if cfg!(feature="password-edit") {"Ctrl+P to upload".into()}else{"Read-only build".into()},if cfg!(feature="password-edit"){0xe2e4e6}else{0x777b80}));
     if let Some((notice,ok))=state.push_notice() {
         for line in wrap_audit_value(font,notice,w.saturating_sub(value_x+px(26.0)).max(1)) {
@@ -194,7 +204,7 @@ fn draw_sync_summary(state:&mut super::sync::State,error:&str,buf:&mut[u32],w:us
     }
     let mut items=vec![key_hint("Tab","switch tabs")];
     if lines.len()>capacity{items.push(key_hint("↑/↓","scroll"));}
-    items.push(key_hint("Enter","download changes"));
+    items.push(key_hint("Enter","check changes (Pull)"));
     if cfg!(feature="password-edit") {items.push(key_hint("Ctrl+P","upload changes"));}
     items.push(key_hint("Esc","back")); footer_hints(buf,w,h,font,&with_quit_hint(items,w,font));
 }
@@ -298,7 +308,7 @@ impl Picker {
                 lines.push(row("Up / Down / wheel", "Scroll through information"));
                 lines.push(row("Automatic pull", "Once daily at startup; configure in Settings"));
             }
-            Page::Sync=>{lines.push(row("Tab / header","Switch password tabs"));lines.push(row("Enter","Download changes (Pull)"));if cfg!(feature="password-edit") {lines.push(row("Ctrl+P","Upload commits after confirmation"));}else{lines.push(row("Push","Unavailable in read-only build"));}lines.push(row("Repository","Check server status without downloading changes"));}
+            Page::Sync=>{lines.push(row("Tab / header","Switch password tabs"));lines.push(row("Enter","Check changes, then confirm Pull"));if cfg!(feature="password-edit") {lines.push(row("Ctrl+P","Upload commits after confirmation"));}else{lines.push(row("Push","Unavailable in read-only build"));}lines.push(row("Repository","Check server status without downloading changes"));}
             Page::PasswordSettings=>{lines.push(row("Left / Right","Switch Selio / Manager settings tabs"));lines.push(row("Enter","Edit the selected available setting"));}
             Page::SyncSetup => { lines.push(row("Enter", "Save this value")); lines.push(row("Esc","Cancel editing")); }
             Page::Applications => { lines.push(row("Enter", "Launch application")); lines.push(row("Tab / header", "Switch to running windows")); },
