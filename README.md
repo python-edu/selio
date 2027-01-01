@@ -469,10 +469,14 @@ Both variants may download changes; only the full variant allows local edits.
 
 Fetch is limited to the configured SSH remote and branch, into a private
 local ref refs/selio/password-check (normal remote-tracking refs are not
-changed). Only a clean worktree and a fast-forward relationship allow applying
-the downloaded commit. No automatic merge commit, rebase, stash, reset,
-force push or automatic upload. Divergence or local uncommitted changes
-blocks the download and preserves local history. Manual upload fetches the
+changed). The daily download only applies clean fast-forwards. Explicit Pull
+in either variant can also merge divergent histories into one local merge
+commit if both sides' committed files can be preserved. It requires a clean
+worktree, one common merge base and a Git identity; different changes to the
+same path are refused, even if a text merge driver could combine them.
+Selio verifies the merged tree before committing, aborts unsuccessful merges
+and reports if it could not restore the clean state. No rebase, stash, force
+push or automatic upload. Manual upload fetches the
 current upstream first, refuses dirty/diverged repositories and changed
 confirmation targets, and pushes one exact commit to one matching SSH
 destination without force, tags or automatic staging. The same lock prevents

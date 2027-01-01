@@ -313,12 +313,18 @@ Push may invoke the existing SSH askpass helper. It labels recognizable SSH
 key-passphrase and account-password prompts without guessing unknown prompt
 types. The shared eye renderer and F2 optionally reveal the existing secret
 buffer without copying it; loss of focus remasks it. Fetch uses an isolated
-local ref. Pull applies only clean fast-forwards; Push is full-build only and
-binds confirmation to the local HEAD, branch and repository/upstream key.
+local ref. Daily Pull applies only clean fast-forwards. Manual Pull in both
+variants can also create a local two-parent merge commit with a clean store,
+one common merge base and Git identity. Reject different changes to the same
+path, disable automatic conflict resolution and verify the resulting tree
+preserves each side before committing. Abort an unsuccessful merge started by
+Selio and verify the original HEAD and clean state. Push is full-build only
+and binds confirmation to the local HEAD, branch and repository/upstream key.
 It revalidates the target, checks the remote history, and uses an explicit
-non-forcing single-ref push. No automatic staging, commits, merge, or push.
-The provider retains responsibility for local commits. Changes in local HEAD
-refresh the cached comparison without a new server request.
+non-forcing single-ref push. No scheduled merge or automatic push.
+Full-build local edits verify provider-created commits and commit only the
+exact encrypted entry if needed. Changes in local HEAD refresh the cached
+comparison without a new server request.
 
 Additional Gopass mounts, HTTPS remotes, and automatic conflict resolution
 are not supported by this service. Validate actual provider behavior with

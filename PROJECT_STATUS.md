@@ -378,3 +378,13 @@ cancelled authentication, divergence, and readonly behavior. The release
 is not published until both native builders upload matching packages and
 the existing server publisher succeeds. Native Wayland window switching
 and macOS are not release claims.
+
+### 0.3.2 follow-up: local commits and divergent Pull
+
+Debian: the local-commit patch passed 287 Rust tests across both variants
+(including both launcher tests), the installer smoke test and full source
+installation. Explicit Pull now supports a checked two-parent merge on a
+clean divergent store, including in the read-only build; daily Pull still
+only fast-forwards. Different edits to the same path are refused and
+unsuccessful merges are aborted. Native compilation and tests for the new
+Pull changes and the actual Windows divergent-store test remain pending.

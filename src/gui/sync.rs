@@ -1,4 +1,4 @@
-//! Password repository audit, fast-forward downloads and explicit uploads. Never decrypt.
+//! Password repository audit, safe downloads and explicit uploads. Never decrypt.
 use super::{Page, Picker};
 use std::{io::{self, Read, Seek, SeekFrom}, path::{Path, PathBuf}, process::{Command, Stdio}, thread::{self, JoinHandle}, time::{Duration, Instant, SystemTime}};
 
@@ -649,7 +649,7 @@ fn count_changes(root:&Path, local:&str, server:&str)->Option<(u64,u64)> {
 fn clean_for_pull(root:&Path, branch:&str, local:&str)->bool {
     if local_value(root,&["symbolic-ref","--short","HEAD"]).as_deref()!=Some(branch)
         || local_value(root,&["rev-parse","HEAD"]).as_deref()!=Some(local) {return false;}
-    if !git(root,&["status","--porcelain","--untracked-files=normal"]).is_ok_and(|s|s.is_empty()) {return false;}
+    if !git(root,&["status","--porcelain","--untracked-files=all","--ignore-submodules=none"]).is_ok_and(|s|s.is_empty()) {return false;}
     for name in ["MERGE_HEAD","CHERRY_PICK_HEAD","REVERT_HEAD","rebase-merge","rebase-apply","sequencer","BISECT_LOG"] {
         let Some(path)=local_value(root,&["rev-parse","--git-path",name]) else {return false;};
         if root.join(path).exists() {return false;}
@@ -667,6 +667,120 @@ fn fast_forward(root:&Path,branch:&str,local:&str,server:&str)->io::Result<()> {
     git(root,&["-c","merge.autostash=false","-c","submodule.recurse=false","merge","--ff-only","--no-autostash","--no-overwrite-ignore","--no-edit",server])?;
     if local_value(root,&["rev-parse","HEAD"]).as_deref()!=Some(server) {return Err(failure("Download did not reach expected server commit"));}
     Ok(())
+}
+
+// Compare committed paths only, never inspect or merge password plaintext.
+fn changed_paths(root:&Path,from:&str,to:&str)->io::Result<std::collections::HashSet<String>> {
+    let output=git(root,&["diff","--name-only","-z","--no-renames","--no-ext-diff",
+        "--no-textconv","--ignore-submodules=none",from,to,"--"])?;
+    Ok(output.split_terminator('\0').map(str::to_owned).collect())
+}
+
+// Only abort a merge started here, while the original branch and HEAD still
+// match. Never reset, stash or discard other changes to recover a failure.
+fn merge_in_progress(root:&Path,branch:&str,local:&str,server:&str)->bool {
+    local_value(root,&["symbolic-ref","--short","HEAD"]).as_deref()==Some(branch)
+        && local_value(root,&["rev-parse","HEAD"]).as_deref()==Some(local)
+        && local_value(root,&["rev-parse","--verify","MERGE_HEAD"]).as_deref()==Some(server)
+}
+
+fn stopped_merge(root:&Path,branch:&str,local:&str,server:&str,message:&str)->io::Error {
+    if merge_in_progress(root,branch,local,server) {
+        let _=git(root,&["-c","merge.autostash=false","-c","rerere.enabled=false","merge","--abort"]);
+    }
+    if clean_for_pull(root,branch,local) {failure(message)}
+    else {failure("Download stopped: Git state changed or merge could not be aborted; check Repository")}
+}
+
+fn merge_download(root:&Path,branch:&str,local:&str,server:&str)->io::Result<()> {
+    if !clean_for_pull(root,branch,local) {
+        return Err(failure("Download skipped: local changes or Git operation in progress"));
+    }
+    // A single common ancestor gives an unambiguous comparison. Do not join
+    // unrelated or criss-crossed histories automatically.
+    let base=local_value(root,&["merge-base","--all",local,server]).filter(|v|oid(v))
+        .ok_or_else(||failure("Download skipped: no unique common ancestor"))?;
+    let local_paths=changed_paths(root,&base,local)?;
+    let server_paths=changed_paths(root,&base,server)?;
+    // Even if Git could merge an encrypted file as text or a custom driver
+    // would choose one side, never combine different edits of the same path.
+    if !local_paths.is_disjoint(&server_paths) {
+        let different=changed_paths(root,local,server)?;
+        if local_paths.intersection(&server_paths).any(|p|different.contains(p)) {
+            return Err(failure("Download stopped: conflicting repository files changed on both sides"));
+        }
+    }
+    for ident in ["GIT_AUTHOR_IDENT","GIT_COMMITTER_IDENT"] {
+        if local_value(root,&["var",ident]).is_none() {
+            return Err(failure("Configure Git user name and email before merging"));
+        }
+    }
+    if !clean_for_pull(root,branch,local) {
+        return Err(failure("Download skipped: local changes or Git operation in progress"));
+    }
+    // Let Git perform the merge, but do not commit until the resulting tree
+    // has been checked against BOTH original histories. Disable rerere and
+    // rename detection so no prior resolution or inferred rename can replace
+    // an independently committed encrypted entry.
+    if git(root,&["-c","merge.autostash=false","-c","submodule.recurse=false",
+        "-c","rerere.enabled=false","-c","merge.renames=false","merge","-s","ort","-Xno-renames",
+        "--no-ff","--no-squash","--no-commit","--no-autostash","--no-overwrite-ignore",
+        "--no-rerere-autoupdate","--no-edit","--no-stat",server]).is_err() {
+        let conflict=git(root,&["ls-files","--unmerged"]).is_ok_and(|v|!v.is_empty());
+        return Err(stopped_merge(root,branch,local,server,if conflict {
+            "Download stopped: merge conflict; local history preserved"
+        } else {"Download stopped: Git merge failed; local history preserved"}));
+    }
+    let tree=(||->Option<String>{
+        if !merge_in_progress(root,branch,local,server) {return None;}
+        let tree=local_value(root,&["write-tree"]).filter(|v|oid(v))?;
+        let from_local=changed_paths(root,local,&tree).ok()?;
+        let from_server=changed_paths(root,server,&tree).ok()?;
+        // Each side may gain only changes from the other side. Neither side
+        // may lose any of its changes, even with custom Git merge settings.
+        if from_local.is_subset(&server_paths) && from_local.is_disjoint(&local_paths)
+            && from_server.is_subset(&local_paths) && from_server.is_disjoint(&server_paths) {
+            Some(tree)
+        } else {None}
+    })();
+    let Some(tree)=tree else {
+        return Err(stopped_merge(root,branch,local,server,"Download stopped: merge would not preserve both histories"));
+    };
+    if !merge_in_progress(root,branch,local,server)
+        || local_value(root,&["write-tree"]).as_deref()!=Some(tree.as_str())
+        || git(root,&["diff","--quiet","--no-ext-diff","--ignore-submodules=none","--"]).is_err()
+        || git(root,&["-c","rerere.enabled=false","commit","--no-edit"]).is_err() {
+        return Err(stopped_merge(root,branch,local,server,"Download stopped: merge commit failed; local history preserved"));
+    }
+    let head=local_value(root,&["rev-parse","HEAD"]).filter(|v|oid(v))
+        .ok_or_else(||failure("Merge commit could not be verified; check Repository"))?;
+    let parents=local_value(root,&["rev-list","--parents","-n","1",&head]);
+    let expected=format!("{head} {local} {server}");
+    if parents.as_deref()!=Some(expected.as_str())
+        || local_value(root,&["rev-parse","HEAD^{tree}"]).as_deref()!=Some(tree.as_str())
+        || !clean_for_pull(root,branch,&head) {
+        return Err(failure("Merge commit could not be verified; check Repository"));
+    }
+    Ok(())
+}
+
+fn apply_download(root:&Path,branch:&str,local:&str,server:&str,operation:Operation)->io::Result<bool> {
+    match count_changes(root,local,server) {
+        Some((_,0))=>Ok(false),
+        Some((0,_))=>{
+            fast_forward(root,branch,local,server)
+                .map_err(|_|failure("Download not applied: local edits or Git error"))?;
+            Ok(true)
+        }
+        Some(_)=> {
+            if operation!=Operation::Pull {
+                return Err(failure("Automatic download skipped: use Pull to merge divergent histories"));
+            }
+            merge_download(root,branch,local,server)?;
+            Ok(true)
+        }
+        None=>Err(failure("Download skipped: cannot compare commit history")),
+    }
 }
 
 // Keep successful local metadata even if the SSH check fails. Never infer
@@ -785,15 +899,9 @@ fn inspect_git(root: &Path, report: &mut Audit, operation:Operation, prompt:Opti
                     report.push_notice=Some(match result {Ok(message)=>(message.into(),true),Err(message)=>(message.into(),false)});
                 }
                 if matches!(operation,Operation::Pull|Operation::Daily) {
-                    warning=match count_changes(root,&local,&hash) {
-                        Some((_,0))=>None,
-                        Some((0,_))=>{
-                            if fast_forward(root,&branch,&local,&hash).is_ok() {
-                                report.pulled=true; None
-                            } else {Some("Download not applied: local edits or Git error".into())}
-                        }
-                        Some(_)=>Some("Download skipped: both repositories have new commits".into()),
-                        None=>Some("Download skipped: cannot compare commit history".into()),
+                    warning=match apply_download(root,&branch,&local,&hash,operation) {
+                        Ok(applied)=>{report.pulled=applied;None}
+                        Err(error)=>Some(error.to_string()),
                     };
                 }
                 // Compare the actual post-operation local HEAD with the
@@ -1778,6 +1886,145 @@ mod tests {
         assert_eq!(count_changes(root,&local,&incoming),Some((1,1)));
         assert!(fast_forward(root,"local-only",&local,&incoming).is_err());
         assert_eq!(local_value(root,&["rev-parse","HEAD"]).as_deref(),Some(local.as_str()));
+    }
+
+    // Real Git fixtures with dummy ciphertext; no provider, SSH or credentials.
+    fn merge_fixture() -> tempfile::TempDir {
+        let dir=tempfile::tempdir().unwrap();
+        let root=dir.path();
+        merge_setup(root,&["init","-b","main"]);
+        merge_setup(root,&["config","user.name","Test"]);
+        merge_setup(root,&["config","user.email","test@example.invalid"]);
+        merge_setup(root,&["config","commit.gpgsign","false"]);
+        std::fs::write(root.join("shared.gpg"),"base ciphertext").unwrap();
+        merge_setup(root,&["add","--","shared.gpg"]);
+        merge_setup(root,&["commit","-m","base"]);
+        merge_setup(root,&["branch","incoming"]);
+        dir
+    }
+    fn merge_setup(root:&Path,args:&[&str]) {
+        let out=Command::new("git").arg("-C").arg(root).args(args).output().unwrap();
+        assert!(out.status.success(),"fixture Git command failed: {:?}",args);
+    }
+    fn merge_commit(root:&Path,path:&str,data:&str,author:&str)->String {
+        std::fs::write(root.join(path),data).unwrap();
+        merge_setup(root,&["add","--",path]);
+        merge_setup(root,&["commit","-m","dummy edit","--author",author]);
+        local_value(root,&["rev-parse","HEAD"]).unwrap()
+    }
+
+    #[test]
+    fn manual_pull_merges_divergence_but_daily_pull_does_not() {
+        let dir=merge_fixture();
+        let root=dir.path();
+        let local=merge_commit(root,"local.gpg","local ciphertext","Local <local@example.invalid>");
+        merge_setup(root,&["switch","incoming"]);
+        for n in 1..=19 {
+            merge_commit(root,"remote.gpg",&format!("remote ciphertext {n}"),"Server <server@example.invalid>");
+        }
+        let server=local_value(root,&["rev-parse","HEAD"]).unwrap();
+        merge_setup(root,&["switch","main"]);
+        assert_eq!(count_changes(root,&local,&server),Some((1,19)));
+        assert!(apply_download(root,"main",&local,&server,Operation::Daily).is_err());
+        assert!(clean_for_pull(root,"main",&local));
+        assert!(apply_download(root,"main",&local,&server,Operation::Pull).unwrap());
+        let head=local_value(root,&["rev-parse","HEAD"]).unwrap();
+        assert_eq!(local_value(root,&["rev-list","--parents","-n","1",&head]).unwrap(),format!("{head} {local} {server}"));
+        assert_eq!(count_changes(root,&head,&server),Some((2,0)));
+        assert_eq!(local_value(root,&["rev-parse","incoming"]).as_deref(),Some(server.as_str()));
+        assert_eq!(local_value(root,&["show","-s","--format=%an",&local]).as_deref(),Some("Local"));
+        assert_eq!(local_value(root,&["show","-s","--format=%an",&server]).as_deref(),Some("Server"));
+        assert_eq!(std::fs::read_to_string(root.join("local.gpg")).unwrap(),"local ciphertext");
+        assert_eq!(std::fs::read_to_string(root.join("remote.gpg")).unwrap(),"remote ciphertext 19");
+        assert!(clean_for_pull(root,"main",&head));
+        assert!(!apply_download(root,"main",&head,&server,Operation::Pull).unwrap());
+    }
+
+    #[test]
+    fn divergent_pull_rejects_dirty_tree_missing_identity_and_overlapping_edits() {
+        let dir=merge_fixture();
+        let root=dir.path();
+        let local=merge_commit(root,"shared.gpg","local ciphertext","Local <local@example.invalid>");
+        merge_setup(root,&["switch","incoming"]);
+        let server=merge_commit(root,"shared.gpg","server ciphertext","Server <server@example.invalid>");
+        merge_setup(root,&["switch","main"]);
+        std::fs::write(root.join("untracked.gpg"),"untracked ciphertext").unwrap();
+        assert!(apply_download(root,"main",&local,&server,Operation::Pull).unwrap_err().to_string().contains("local changes"));
+        assert_eq!(std::fs::read_to_string(root.join("untracked.gpg")).unwrap(),"untracked ciphertext");
+        std::fs::remove_file(root.join("untracked.gpg")).unwrap();
+        assert!(apply_download(root,"main",&local,&server,Operation::Pull).unwrap_err().to_string().contains("conflicting"));
+        assert!(clean_for_pull(root,"main",&local));
+        assert_eq!(std::fs::read_to_string(root.join("shared.gpg")).unwrap(),"local ciphertext");
+        assert_eq!(local_value(root,&["rev-parse","incoming"]).as_deref(),Some(server.as_str()));
+
+        // Make disjoint histories and require identity before the merge.
+        merge_setup(root,&["switch","incoming"]);
+        merge_setup(root,&["revert","--no-edit",&server]);
+        let server=merge_commit(root,"remote.gpg","remote ciphertext","Server <server@example.invalid>");
+        merge_setup(root,&["switch","main"]);
+        merge_setup(root,&["config","user.name",""]);
+        merge_setup(root,&["config","user.useConfigOnly","true"]);
+        assert!(apply_download(root,"main",&local,&server,Operation::Pull).unwrap_err().to_string().contains("Git user name"));
+        assert!(clean_for_pull(root,"main",&local));
+    }
+
+    #[test]
+    fn conflicting_file_directory_merge_is_aborted() {
+        let dir=merge_fixture();
+        let root=dir.path();
+        let local=merge_commit(root,"collision.gpg","local ciphertext","Local <local@example.invalid>");
+        merge_setup(root,&["switch","incoming"]);
+        std::fs::create_dir(root.join("collision.gpg")).unwrap();
+        let server=merge_commit(root,"collision.gpg/entry.gpg","incoming ciphertext","Server <server@example.invalid>");
+        merge_setup(root,&["switch","main"]);
+        assert!(apply_download(root,"main",&local,&server,Operation::Pull).unwrap_err().to_string().contains("conflict"));
+        assert!(clean_for_pull(root,"main",&local));
+        assert_eq!(std::fs::read_to_string(root.join("collision.gpg")).unwrap(),"local ciphertext");
+        assert_eq!(local_value(root,&["rev-parse","incoming"]).as_deref(),Some(server.as_str()));
+    }
+
+    #[test]
+    fn failed_merge_commit_is_aborted() {
+        let dir=merge_fixture();
+        let root=dir.path();
+        let local=merge_commit(root,"local.gpg","local ciphertext","Local <local@example.invalid>");
+        merge_setup(root,&["switch","incoming"]);
+        let server=merge_commit(root,"remote.gpg","remote ciphertext","Server <server@example.invalid>");
+        merge_setup(root,&["switch","main"]);
+        merge_setup(root,&["config","commit.gpgsign","true"]);
+        merge_setup(root,&["config","gpg.format","openpgp"]);
+        merge_setup(root,&["config","gpg.program","selio-nonexistent-test-signer"]);
+        assert!(apply_download(root,"main",&local,&server,Operation::Pull).is_err());
+        assert!(clean_for_pull(root,"main",&local));
+        assert_eq!(std::fs::read_to_string(root.join("local.gpg")).unwrap(),"local ciphertext");
+        assert!(!root.join("remote.gpg").exists());
+    }
+
+    #[test]
+    fn divergent_pull_rejects_unrelated_histories() {
+        let dir=merge_fixture();
+        let root=dir.path();
+        let local=local_value(root,&["rev-parse","HEAD"]).unwrap();
+        merge_setup(root,&["switch","--orphan","unrelated"]);
+        let server=merge_commit(root,"remote.gpg","remote ciphertext","Server <server@example.invalid>");
+        merge_setup(root,&["switch","main"]);
+        assert!(apply_download(root,"main",&local,&server,Operation::Pull).unwrap_err().to_string().contains("common ancestor"));
+        assert!(clean_for_pull(root,"main",&local));
+    }
+
+    #[test]
+    fn identical_changes_on_both_sides_can_merge() {
+        let dir=merge_fixture();
+        let root=dir.path();
+        let local=merge_commit(root,"shared.gpg","same ciphertext","Local <local@example.invalid>");
+        merge_setup(root,&["switch","incoming"]);
+        let server=merge_commit(root,"shared.gpg","same ciphertext","Server <server@example.invalid>");
+        merge_setup(root,&["switch","main"]);
+        assert!(apply_download(root,"main",&local,&server,Operation::Pull).unwrap());
+        let head=local_value(root,&["rev-parse","HEAD"]).unwrap();
+        assert_eq!(count_changes(root,&head,&server),Some((2,0)));
+        assert_eq!(std::fs::read_to_string(root.join("shared.gpg")).unwrap(),"same ciphertext");
+        assert!(clean_for_pull(root,"main",&head));
     }
 
     #[test]

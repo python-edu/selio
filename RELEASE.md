@@ -167,8 +167,11 @@ store, never real passwords, to verify:
   confirm with Enter: verify one exact existing commit reaches the remote
   and counts are zero. Test both agent authentication and a prompted SSH
   credential where possible. With divergent or dirty local history the
-  upload must be refused; never force push. The readonly build must not
-  expose upload.
+  upload must be refused; never force push. Verify manual Pull merges
+  independent divergent changes, preserves both original commits and leaves
+  the server unchanged. Verify conflicts are refused or aborted, while daily
+  Pull remains fast-forward only. The readonly build must not expose upload
+  or entry editing but must support the same safe explicit Pull.
 - Check files, recent/download/network tabs, multi-selection and both
   platform-specific file chooser delivery paths; test Applications,
   Running apps and the configured global shortcuts.

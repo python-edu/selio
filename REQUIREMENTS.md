@@ -212,12 +212,12 @@ keeping the visible result list bounded.
   Do not inject keystrokes or modify other processes.
 
 
-### Password repository synchronization (status implemented; transfers planned)
+### Password repository synchronization
 
-- Transfer is explicit only: no automatic fetch, pull or push, including provider-triggered automatic pushes/sync (provider mutation safeguards remain to be implemented). A periodic read-only SSH status check is permitted every 24 hours by default (configurable or disabled) while the password UI is open; no network service when Selio is closed. Persist only the latest scoped remote check snapshot; label cached results.
-- Sync shows transfer status and explicit transfer actions; Repository shows a separate scrollable Overview/Details audit with local changes, commits ahead/behind, divergence, check outcome and time. Check server now uses git ls-remote and does not fetch objects or update tracking refs. Counts are available only when both commit objects exist locally; otherwise report that they differ without inventing counts. Never report stale tracking state as current remote state.
-- Pull uses a non-interactive read credential; update only by fast-forward, stop on conflicts or uncommitted changes. Push is explicit, confirmed and requires a fresh authentication using a protected write credential; never force-push. Read-only builds expose status/check/pull, never push or content editing.
-- Use a separate password Settings tab for auto-detection and manual provider/store selection, existing remote/upstream, Git identity and check interval. Inherited encryption, local branch and SSH authentication are read-only for now. Reuse the active store and its upstream, not an independent sync folder. Future explicit push must verify a protected write credential and identity. No secrets in configuration or logs. Preserve existing commit authorship; verify author and committer identity when creating local commits. Pull or push of existing commits must not manufacture a new empty commit merely to record the synchronization.
+- One silent daily fetch and fast-forward Pull on the first graphical launch may be enabled or disabled; no resident network service. Explicit Check now and Pull remain available. No automatic Push or provider-triggered remote transfers during Selio edits. Persist only the latest scoped remote check snapshot; label cached results.
+- Sync shows transfer status and explicit transfer actions; Repository shows a separate scrollable Overview/Details audit with local changes, commits ahead/behind, divergence, check outcome and time. Check now fetches objects into a private Selio ref without updating the active branch or normal tracking refs. Counts are available only when both commit objects exist locally; otherwise report that they differ without inventing counts. Never report stale tracking state as current remote state.
+- Daily Pull uses non-interactive authentication and applies only clean fast-forwards. Explicit Pull may also create a local merge commit preserving both histories and all independently changed files; stop on conflicts, missing identity, unrelated or ambiguous histories, or uncommitted changes. Never rebase or automatically resolve conflicts. Push is explicit, confirmed and requires authentication; never force-push. Read-only builds expose status/check/pull (including safe explicit merge), never push or content editing.
+- Use a separate password Settings tab for auto-detection and manual provider/store selection, existing remote/upstream, Git identity and check interval. Inherited encryption, local branch and SSH authentication are read-only for now. Reuse the active store and its upstream, not an independent sync folder. Explicit Push must verify the configured destination and confirmed commits. No secrets in configuration or logs. Preserve existing commit authorship; verify author and committer identity when creating local commits. Fast-forward Pull or Push of existing commits must not manufacture a new commit merely to record synchronization; a real divergent merge may require one two-parent commit.
 - Use native Git commit history to identify who changed entries, when, and which encrypted files changed. No separate connection or transfer audit history is required. Each explicit local mutation must create or preserve the corresponding ordinary local Git commit; do not duplicate provider-created commits or include secrets in descriptions. Commit identity is not authentication.
 
 
@@ -247,8 +247,9 @@ The daily download is triggered once per local calendar day by the first
 graphical Selio launch, not a resident service or periodic timer. The helper
 only reads the selected password repository's configured SSH branch, and
 applies a clean fast-forward locally. Manual Check now fetches without
-applying changes; Sync / Enter explicitly pulls. Push is not implemented in
-this stage. The previous status-check interval is superseded. Both builds
-can receive updates; local editing remains a full-build feature.
+applying changes; Sync / Enter explicitly pulls and may safely merge divergent
+histories. Push is explicit and confirmed in the full build only. The previous
+status-check interval is superseded. Both builds can receive updates; local
+editing remains a full-build feature.
 The implementation uses Rust's standard file locking API (Rust 1.89 or newer).
 Validate on disposable password stores before enabling on production stores.
