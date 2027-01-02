@@ -109,7 +109,7 @@ tar -xzf "$name" -C password-edit &&
 sh password-edit/install.sh --binary
 ```
 
-The executable is installed at ~/.local/bin/selio. Configure Alt+P as described in README.md. For removal use `sh password-edit/uninstall.sh`. For the readonly variant, use the readonly archive and a separate extraction directory.
+The executable is installed at ~/.local/bin/selio. Configure Alt+P as described in USAGE.md. For removal use `sh password-edit/uninstall.sh`. For the readonly variant, use the readonly archive and a separate extraction directory.
 
 ### Windows, full variant
 
